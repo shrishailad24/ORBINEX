@@ -33,12 +33,14 @@ import {
   AlertCircle,
   AlertTriangle,
   Loader2,
-  DollarSign
+  DollarSign,
+  Activity
 } from 'lucide-react';
 import { STRATEGIC_PRESETS, type StrategicLocationPreset } from '@/lib/satellite/historical-providers';
 import { type HistoricalComparisonPair, type SatelliteScene } from '@/lib/satellite/types';
 import { searchPlaces } from '@/lib/geosearch';
 import ProfessionalComparisonViewer from './ProfessionalComparisonViewer';
+import { OperationsCenterModal } from './OperationsCenterModal';
 
 const QUICK_GLOBAL_CHIPS = [
   { label: 'New York, USA', q: 'New York, USA', lat: 40.7128, lng: -74.0060, zoom: 12 },
@@ -219,7 +221,11 @@ export default function SatelliteComparePanel({
     onLocate?.(activeLocation.lat, activeLocation.lng, getRadiusZoom(newRadiusKm));
   };
 
-  const getSceneImageUrl = useCallback((scene: SatelliteScene | null, cropped: boolean = true) => {
+  const getSceneImageUrl = useCallback((
+    scene: SatelliteScene | null,
+    cropped: boolean = true,
+    overrideAoiBbox?: [number, number, number, number]
+  ) => {
     if (!scene) return '';
     // Prefer fast, lightweight CDN thumbnail preview (84KB) for interactive rendering,
     // avoiding synchronous timeouts on massive 340MB full-scene GeoTIFFs (visualUrl).
@@ -227,15 +233,16 @@ export default function SatelliteComparePanel({
     if (!rawUrl || rawUrl.includes('{z}')) return '';
 
     const effectiveSceneBbox = scene.bbox || currentBbox;
+    const effectiveAoiBbox = overrideAoiBbox || currentBbox;
 
-    if (cropped && rawUrl && effectiveSceneBbox && currentBbox) {
+    if (cropped && rawUrl && effectiveSceneBbox && effectiveAoiBbox) {
       const params = new URLSearchParams({
         url: rawUrl,
         stretch: contrastStretch ? 'true' : 'false',
         platform: scene.platform || platform,
         width: '640',
         sceneBbox: effectiveSceneBbox.join(','),
-        aoiBbox: currentBbox.join(','),
+        aoiBbox: effectiveAoiBbox.join(','),
         sceneId: scene.id || '',
         datetime: scene.datetime || '',
       });
@@ -243,7 +250,7 @@ export default function SatelliteComparePanel({
     }
 
     return `/api/satellite/asset?url=${encodeURIComponent(rawUrl)}`;
-  }, [currentBbox, surroundingRadiusKm, platform, contrastStretch]);
+  }, [currentBbox, platform, contrastStretch]);
 
   // Global search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -262,6 +269,38 @@ export default function SatelliteComparePanel({
   const [comparison, setComparison] = useState<HistoricalComparisonPair | null>(null);
   const [projectedSceneId, setProjectedSceneId] = useState<string | null>(null);
 
+  // Fit the comparison viewer bbox to the actual scene coverage within the AOI so
+  // both BEFORE and AFTER stay 1:1 georeferenced without empty out-of-swath margins.
+  const viewerAoiBbox = useMemo<[number, number, number, number]>(() => {
+    const base = drawnAOI?.bbox || currentBbox;
+    const bboxes = [
+      comparison?.before.matchedScene?.bbox,
+      comparison?.after.matchedScene?.bbox,
+    ].filter((b): b is [number, number, number, number] => Array.isArray(b) && b.length === 4);
+
+    if (bboxes.length === 0) return base;
+
+    const unionMinLng = Math.min(...bboxes.map((b) => b[0]));
+    const unionMinLat = Math.min(...bboxes.map((b) => b[1]));
+    const unionMaxLng = Math.max(...bboxes.map((b) => b[2]));
+    const unionMaxLat = Math.max(...bboxes.map((b) => b[3]));
+
+    const minLng = Math.max(base[0], unionMinLng);
+    const minLat = Math.max(base[1], unionMinLat);
+    const maxLng = Math.min(base[2], unionMaxLng);
+    const maxLat = Math.min(base[3], unionMaxLat);
+
+    if (minLng < maxLng && minLat < maxLat) {
+      return [
+        Number(minLng.toFixed(6)),
+        Number(minLat.toFixed(6)),
+        Number(maxLng.toFixed(6)),
+        Number(maxLat.toFixed(6)),
+      ];
+    }
+    return base;
+  }, [drawnAOI?.bbox, currentBbox, comparison?.before.matchedScene?.bbox, comparison?.after.matchedScene?.bbox]);
+
   // Interactive Split Slider & Change Analysis state
   const [sliderPos, setSliderPos] = useState(50);
   const [analyzing, setAnalyzing] = useState(false);
@@ -277,6 +316,7 @@ export default function SatelliteComparePanel({
   const [runningAnalytical, setRunningAnalytical] = useState(false);
   const [analyticalResult, setAnalyticalResult] = useState<any | null>(null);
   const [analyticalError, setAnalyticalError] = useState<string | null>(null);
+  const [showOpsCenter, setShowOpsCenter] = useState(false);
 
   // Automatic Geographical Identification for drawn AOI
   useEffect(() => {
@@ -952,6 +992,15 @@ export default function SatelliteComparePanel({
             </div>
           </div>
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowOpsCenter(true)}
+              title="Open Operations, Alerts, Analytics & Governance Center"
+              className="px-2 py-1 rounded bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[8.5px] font-mono font-bold flex items-center gap-1 transition-all cursor-pointer"
+            >
+              <Activity className="w-3 h-3 text-emerald-300" />
+              <span>OPS</span>
+            </button>
             {onOpenDatasets && (
               <button
                 type="button"
@@ -1881,7 +1930,7 @@ export default function SatelliteComparePanel({
                   <div className="aspect-video bg-black/60 rounded border border-white/10 overflow-hidden relative">
                     {comparison.before.hasValidObservation !== false && comparison.before.matchedScene?.thumbnailUrl ? (
                       <img
-                        src={getSceneImageUrl(comparison.before.matchedScene, true)}
+                        src={getSceneImageUrl(comparison.before.matchedScene, true, viewerAoiBbox)}
                         alt="Before Satellite Scene"
                         className="w-full h-full object-cover"
                         onError={(e) => {
@@ -1994,7 +2043,7 @@ export default function SatelliteComparePanel({
                   <div className="aspect-video bg-black/60 rounded border border-white/10 overflow-hidden relative">
                     {comparison.after.hasValidObservation !== false && comparison.after.matchedScene?.thumbnailUrl ? (
                       <img
-                        src={getSceneImageUrl(comparison.after.matchedScene, true)}
+                        src={getSceneImageUrl(comparison.after.matchedScene, true, viewerAoiBbox)}
                         alt="After Satellite Scene"
                         className="w-full h-full object-cover"
                         onError={(e) => {
@@ -2155,8 +2204,8 @@ export default function SatelliteComparePanel({
                   <ProfessionalComparisonViewer
                     beforeScene={comparison.before.matchedScene}
                     afterScene={comparison.after.matchedScene}
-                    beforeImageUrl={getSceneImageUrl(comparison.before.matchedScene, true)}
-                    afterImageUrl={getSceneImageUrl(comparison.after.matchedScene, true)}
+                    beforeImageUrl={getSceneImageUrl(comparison.before.matchedScene, true, viewerAoiBbox)}
+                    afterImageUrl={getSceneImageUrl(comparison.after.matchedScene, true, viewerAoiBbox)}
                     aoiName={drawnAOI?.name || activeLocation.name}
                     aoiBbox={drawnAOI?.bbox || currentBbox}
                     platform={platform}
@@ -2676,6 +2725,15 @@ export default function SatelliteComparePanel({
           )}
         </div>
       </motion.div>
+      <OperationsCenterModal
+        isOpen={showOpsCenter}
+        onClose={() => setShowOpsCenter(false)}
+        aoiName={drawnAOI?.name || activeLocation.name}
+        aoiBbox={drawnAOI?.bbox || currentBbox}
+        analysisReport={analysisReport}
+        specialistAiResult={specialistAiResult}
+        alignmentResult={alignmentResult}
+      />
     </AnimatePresence>
   );
 }

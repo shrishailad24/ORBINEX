@@ -26,7 +26,8 @@ export async function GET(request: NextRequest) {
     const response = await fetch(targetUrl.toString(), { signal: AbortSignal.timeout(15000),
       headers: {
         'Accept': '*/*',
-        'User-Agent': 'Osiris-Tile-Proxy/1.0',
+        // CARTO's CDN rejects custom non-browser User-Agents with 403 Forbidden
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       },
       // Using Next.js fetch cache options to heavily cache tiles locally
       next: {

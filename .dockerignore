@@ -1,6 +1,7 @@
 # Dependencies & build output (rebuilt inside image)
 node_modules
 .next
+.next-*
 out
 build
 
@@ -32,3 +33,19 @@ LICENSE
 npm-debug.log*
 .vscode
 .idea
+
+# Runtime caches, scratch scripts, submission docs & large datasets/checkpoints
+.cache
+scratch
+runs
+submission
+data
+models
+*.pt
+*.pth
+*.ckpt
+*.zip
+*.tif
+*.tiff
+*.jp2
+*.npz

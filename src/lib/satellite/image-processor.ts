@@ -42,6 +42,7 @@ export interface ProcessedSatelliteResult {
   imageBuffer: Buffer;
   metadata: SatelliteProcessedMetadata;
   cacheHit: boolean;
+  cachePath: string;
 }
 
 const CACHE_DIR = path.resolve(process.cwd(), '.cache', 'satellite-processed');
@@ -102,7 +103,7 @@ export async function processSatelliteAsset(
     try {
       const imageBuffer = fs.readFileSync(outPngPath);
       const metadata = JSON.parse(fs.readFileSync(outMetaPath, 'utf8')) as SatelliteProcessedMetadata;
-      return { imageBuffer, metadata, cacheHit: true };
+      return { imageBuffer, metadata, cacheHit: true, cachePath: outPngPath };
     } catch {
       // Corrupt cache, reprocess
     }
@@ -160,10 +161,65 @@ export async function processSatelliteAsset(
           imageBuffer,
           metadata,
           cacheHit: false,
+          cachePath: outPngPath,
         });
       } catch (e) {
         reject(new Error(`Failed to read processed satellite asset: ${e instanceof Error ? e.message : e}`));
       }
     });
   });
+}
+
+/**
+ * Resolves an internal `/api/satellite/process?...` or `/api/satellite/asset?...`
+ * URL to an on-disk processed PNG path (or trusted upstream URL) so Python workers
+ * (`analyzer.py`, `aligner.py`, `specialist_ai.py`) can read it directly.
+ */
+export async function resolveSatelliteInputToPath(inputUrl: string): Promise<string> {
+  if (inputUrl.includes('/api/satellite/process')) {
+    const queryStr = inputUrl.split('?')[1] || '';
+    const params = new URLSearchParams(queryStr);
+    const rawUrl = params.get('url');
+    if (!rawUrl) {
+      throw new Error('Missing url parameter in /api/satellite/process query');
+    }
+
+    const sceneBboxParam = params.get('sceneBbox');
+    const aoiBboxParam = params.get('aoiBbox');
+    const stretch = params.get('stretch') !== 'false';
+    const platform = (params.get('platform') as SatellitePlatform) || 'Sentinel-2';
+    const width = Math.max(64, Math.min(2048, parseInt(params.get('width') || '768', 10) || 768));
+    const sceneId = params.get('sceneId') || undefined;
+    const datetime = params.get('datetime') || undefined;
+
+    const sceneBbox = sceneBboxParam
+      ? validateBbox(sceneBboxParam.split(',').map((p) => parseFloat(p.trim())))
+      : null;
+    const aoiBbox = aoiBboxParam
+      ? validateBbox(aoiBboxParam.split(',').map((p) => parseFloat(p.trim())))
+      : null;
+
+    const processed = await processSatelliteAsset({
+      inputUrl: rawUrl,
+      sceneBbox,
+      aoiBbox,
+      stretch,
+      platform,
+      targetWidth: width,
+      sceneId,
+      datetime,
+    });
+
+    return processed.cachePath;
+  }
+
+  if (inputUrl.startsWith('/') && inputUrl.includes('/api/satellite/asset') && inputUrl.includes('url=')) {
+    const queryStr = inputUrl.split('?')[1] || '';
+    const raw = new URLSearchParams(queryStr).get('url');
+    if (raw && isAllowedSatelliteUrl(raw)) {
+      return raw;
+    }
+  }
+
+  return inputUrl;
 }

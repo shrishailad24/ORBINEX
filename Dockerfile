@@ -15,7 +15,7 @@ ENV NODE_ENV=production
 ENV UV_THREADPOOL_SIZE=64
 
 # Install Python 3 runtime and geospatial dependencies for ORBINEX engine
-RUN apk add --no-cache python3 py3-pip py3-numpy py3-pillow py3-reportlab
+RUN apk add --no-cache python3 py3-pip py3-numpy py3-pillow py3-scipy py3-reportlab
 
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs
@@ -23,6 +23,8 @@ RUN addgroup --system --gid 1001 nodejs && \
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/src/lib/satellite/*.py ./src/lib/satellite/
+RUN mkdir -p /app/.cache && chown -R nextjs:nodejs /app/.cache
 
 USER nextjs
 EXPOSE 3000

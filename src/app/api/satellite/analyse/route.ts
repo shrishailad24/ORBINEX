@@ -2,71 +2,14 @@ import { NextResponse } from 'next/server';
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs/promises';
-import fsSync from 'fs';
 import os from 'os';
 import crypto from 'crypto';
-import { processSatelliteAsset } from '@/lib/satellite/image-processor';
-import { validateBbox } from '@/lib/satellite/security';
-import type { SatellitePlatform } from '@/lib/satellite/types';
+import { resolveSatelliteInputToPath } from '@/lib/satellite/image-processor';
 
 export const maxDuration = 30;
 
 async function resolveAssetToFile(inputUrl: string): Promise<string> {
-  // If it's a relative or localhost /api/satellite/process URL
-  if (inputUrl.includes('/api/satellite/process')) {
-    const queryStr = inputUrl.split('?')[1] || '';
-    const params = new URLSearchParams(queryStr);
-    const rawUrl = params.get('url');
-    if (!rawUrl) throw new Error('Missing url parameter in process query');
-
-    const sceneBboxParam = params.get('sceneBbox');
-    const aoiBboxParam = params.get('aoiBbox');
-    const stretch = params.get('stretch') !== 'false';
-    const platform = (params.get('platform') as SatellitePlatform) || 'Sentinel-2';
-    const width = parseInt(params.get('width') || '768', 10);
-
-    let sceneBbox: [number, number, number, number] | null = null;
-    let aoiBbox: [number, number, number, number] | null = null;
-    if (sceneBboxParam) {
-      sceneBbox = validateBbox(sceneBboxParam.split(',').map(Number));
-    }
-    if (aoiBboxParam) {
-      aoiBbox = validateBbox(aoiBboxParam.split(',').map(Number));
-    }
-
-    // Process asset to cache
-    await processSatelliteAsset({
-      inputUrl: rawUrl,
-      sceneBbox,
-      aoiBbox,
-      stretch,
-      platform,
-      targetWidth: width,
-    });
-
-    const cacheDir = path.resolve(process.cwd(), '.cache', 'satellite-processed');
-    const payload = JSON.stringify({
-      url: rawUrl,
-      sBbox: sceneBbox,
-      aBbox: aoiBbox,
-      stretch: Boolean(stretch),
-      platform: platform || 'Sentinel-2',
-      w: width || 768,
-    });
-    const key = crypto.createHash('sha256').update(payload).digest('hex');
-    const cachedFile = path.join(cacheDir, `${key}.png`);
-    if (fsSync.existsSync(cachedFile)) {
-      return cachedFile;
-    }
-  }
-
-  if (inputUrl.startsWith('/') && inputUrl.includes('url=')) {
-    // e.g. /api/satellite/asset?url=...
-    const raw = decodeURIComponent(inputUrl.split('url=')[1]);
-    return raw;
-  }
-
-  return inputUrl;
+  return resolveSatelliteInputToPath(inputUrl);
 }
 
 export async function POST(request: Request) {
@@ -83,13 +26,11 @@ export async function POST(request: Request) {
 
     // SSRF protection
     const isAllowed = (u: string) => {
+      if (typeof u !== 'string') return false;
+      if (u.startsWith('/api/satellite/')) return true;
       try {
         const parsed = new URL(u);
-        return (
-          parsed.protocol === 'http:' ||
-          parsed.protocol === 'https:' ||
-          u.startsWith('/')
-        );
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
       } catch {
         return false;
       }
