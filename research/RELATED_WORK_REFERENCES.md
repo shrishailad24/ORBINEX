@@ -1,0 +1,12 @@
+# ORBINEX — GeoShiftNet Related Work References
+
+*All references below were verified for title, author list, venue, and year during Phase 1 literature review.*
+
+1. **Szwarcman, D., Roy, S., Fraccaro, P., et al. (2024).** *Prithvi-EO-2.0: A Versatile Multi-Temporal Foundation Model for Earth Observation Applications.* arXiv preprint (IBM Research & NASA, December 2024; 300M/600M ViT backbones trained on 4.2M NASA HLS time-series samples with 3D spatiotemporal + day-of-year + lat/lon embeddings, fine-tuned via TerraTorch).
+2. **Cong, Y., Khanna, S., Meng, C., Liu, P., Rozi, E., He, Y., Burke, M., Lobell, D. B., & Ermon, S. (2022).** *SatMAE: Pre-training Transformers for Temporal and Multi-Spectral Satellite Imagery.* Advances in Neural Information Processing Systems (NeurIPS 2022).
+3. **Garnot, V. S. F., & Landrieu, L. (2021).** *Panoptic Segmentation of Satellite Image Time Series with Convolutional Temporal Attention Networks.* Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV 2021) — introduces UTAE (U-Net Temporal Attention Encoder) and the PASTIS dataset.
+4. **Sun, B., & Saenko, K. (2016).** *Deep CORAL: Correlation Alignment for Deep Domain Adaptation.* European Conference on Computer Vision (ECCV 2016 Workshops, TASK-CV).
+5. **Meyer, H., & Pebesma, E. (2021).** *Predicting into unknown space? Estimating the area of applicability of spatial prediction models.* Methods in Ecology and Evolution, 12(9), 1620–1633. DOI: `10.1111/2041-210X.13650`.
+6. **Ploton, P., Mortier, F., Réjou-Méchain, M., Barbier, N., Picard, N., Rossi, V., et al. (2020).** *Spatial validation reveals poor predictive performance of large-scale ecological mapping models.* Nature Communications — demonstrates accuracy inflation under non-spatial random splits due to spatial autocorrelation.
+7. **Stehman, S. V., & Foody, G. M. (2019).** *Key issues in rigorous accuracy assessment of land cover products.* Remote Sensing of Environment, 231, 111199. DOI: `10.1016/j.rse.2019.05.018` — best practices for probability sampling, response design, error-matrix area estimators, and uncertainty reporting without chance-corrected Kappa fallacies.
+8. **Recent 2024–2025 SITS Domain Adaptation Extensions (Class-Aware MMD & M3SPADA):** Multisensor/multitemporal spatially aware adversarial adaptation (`M3SPADA`) and class-aware MMD alignment on Sentinel-2 time series reduce negative transfer compared with global MMD alignment.

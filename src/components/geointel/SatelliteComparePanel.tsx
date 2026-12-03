@@ -960,9 +960,11 @@ export default function SatelliteComparePanel({
   if (!isOpen) return null;
 
   return (
-    <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0, x: 340 }}
+    <>
+      <AnimatePresence>
+        <motion.div
+          key="satellite-compare-drawer"
+          initial={{ opacity: 0, x: 340 }}
         animate={{ opacity: 1, x: 0 }}
         exit={{ opacity: 0, x: 340 }}
         transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
@@ -2720,6 +2722,7 @@ export default function SatelliteComparePanel({
           )}
         </div>
       </motion.div>
+      </AnimatePresence>
       <OperationsCenterModal
         isOpen={showOpsCenter}
         onClose={() => setShowOpsCenter(false)}
@@ -2773,6 +2776,6 @@ export default function SatelliteComparePanel({
           });
         }}
       />
-    </AnimatePresence>
+    </>
   );
 }
