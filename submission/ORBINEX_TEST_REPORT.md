@@ -10,21 +10,24 @@
 | Check | Command | Scope | Outcome |
 |---|---|---|---|
 | **Full Project TypeScript Check** | `npx.cmd tsc --noEmit` | Entire codebase (`tsconfig.json`) | **PASS (`0` errors)** |
-| **ESLint (New & Core Modified Files)** | `npx.cmd eslint src/app/api/satellite/report/route.ts src/lib/geointel/operations.ts src/lib/geointel/operations.test.ts src/app/api/geointel/ops/route.ts src/components/geointel/OperationsCenterModal.tsx src/lib/satellite/image-processor.ts` | 6 new/modified files | **PASS (`0` errors, `0` warnings)** |
+| **ESLint (New & Core Modified Files)** | `npx.cmd eslint src/lib/health-check.ts src/app/api/health/route.ts src/app/api/health/route.test.ts src/lib/intel-fallback.ts src/app/api/entity/expand/route.ts src/app/api/entity/expand/route.test.ts src/app/api/satellite/analyse/route.ts src/app/api/satellite/report/route.ts src/lib/satellite/image-processor.ts` | 9 new/modified files | **PASS (`0` errors, `0` warnings)** |
 | **ESLint (Pre-existing UI Files)** | `npx.cmd eslint src/components/geointel/ProfessionalComparisonViewer.tsx src/components/geointel/SatelliteComparePanel.tsx` | Pre-existing components | **FAIL** (`29` errors, `34` warnings in pre-existing lines such as `@typescript-eslint/no-explicit-any`, `react-hooks/refs`, `react/no-unescaped-entities`; 0 in newly added lines) |
 | **ESLint (Full Repo)** | `npm.cmd run lint` | Unscoped entire repository | **FAIL** (V8 heap OOM scanning unignored `public/vendor/`, `intel/node_modules/`, `runs/`) |
 | **Isolated Production Build** | `NEXT_DIST_DIR=.next-prod-verify npm.cmd run build` | Next.js 16.5.0 Turbopack standalone | **PASS** (`Compiled successfully in 6.5s`, `0` TS errors, `74/74` static pages, `standalone/server.js` + all 5 `.py` workers emitted; default `.next` hit host `EACCES 127.0.0.1` inside restricted sandbox) |
 
 ---
 
-## 2. Targeted Satellite, Report, Dataset & Phase 9–16 Ops Test Suite
+## 2. Targeted Satellite, Report, Health, Entity, Dataset & Ops Test Suite
 
 **Command:**
 ```powershell
-npx.cmd vitest run src/lib/geointel/operations.test.ts src/lib/satellite/phase3-ai.test.ts src/lib/satellite/phase4-streaming.test.ts src/lib/satellite/phase5-validation.test.ts src/lib/satellite/phase6-comparison.test.ts src/lib/satellite/phase1-audit.test.ts src/lib/satellite/satellite-integrity.test.ts src/lib/satellite/report.test.ts src/app/api/satellite/report/report-call.test.ts src/lib/datasets/datasets.test.ts src/app/api/proxy-tiles/route.test.ts
+npx.cmd vitest run src/app/api/health/route.test.ts src/app/api/entity/expand/route.test.ts src/lib/geointel/operations.test.ts src/lib/satellite/phase3-ai.test.ts src/lib/satellite/phase4-streaming.test.ts src/lib/satellite/phase5-validation.test.ts src/lib/satellite/phase6-comparison.test.ts src/lib/satellite/phase1-audit.test.ts src/lib/satellite/satellite-integrity.test.ts src/lib/satellite/report.test.ts src/app/api/satellite/report/report-call.test.ts src/lib/datasets/datasets.test.ts src/app/api/proxy-tiles/route.test.ts
 ```
 
-**Result:** **PASS — `11/11` test files passed (`58/58` tests passed, `0` failed, `0` skipped, `11.92s`)**
+**Result:** **PASS — `13/13` test files passed (`63/63` tests passed, `0` failed, `0` skipped, `11.28s`)**
+
+- `src/app/api/health/route.test.ts` (`3` tests) — Real Python runtime, packages (`numpy`, `PIL`, `scipy`, `reportlab`), 5 worker script checks, writable `.cache`, and HTTP `503` degradation checks.
+- `src/app/api/entity/expand/route.test.ts` (`2` tests) — In-process single-service fallback resolution without requiring external `INTEL_URL` sidecar, plus query validation.
 
 - `src/lib/geointel/operations.test.ts` (`5` tests) — RBAC role hierarchy, audit secret redaction, geodesic bbox area, alert rule evaluation, local storage & honest AI-08C blocked registry.
 - `src/lib/satellite/phase1-audit.test.ts` (`6` tests) — AOI quad geometry, STAC parsing, SSRF URL allowlist, presets.
