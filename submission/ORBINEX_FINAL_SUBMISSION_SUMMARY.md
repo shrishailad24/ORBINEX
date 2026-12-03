@@ -36,8 +36,8 @@
 
 ## 4. Verification Snapshot
 - `npx.cmd tsc --noEmit`: **PASS (`0` errors)**
-- Targeted Vitest (`11` files): **PASS (`58/58` tests)**
-- Full Vitest (`157` files): **`149` passed (`1665` tests passed, `27` skipped), `6` failed (`7` tests: 2 sandbox `EACCES`, 1 missing OSCD data, 3 pre-existing), `2` skipped**
+- Targeted Vitest (`13` files): **PASS (`63/63` tests)**
+- Full Vitest (`157` files baseline before adding `health` & `entity/expand` tests): **`149` passed (`1665` tests passed, `27` skipped), `6` failed (`7` tests: 2 sandbox `EACCES`, 1 missing OSCD data, 3 pre-existing), `2` skipped**
 - Isolated Production Build (`NEXT_DIST_DIR=.next-prod-verify npm.cmd run build`): **PASS (`6.5s`, `74/74` static pages, standalone + 5 Python workers)**
 - Live `http://localhost:3000` endpoints (`/`, `/api/health`, `/api/proxy-tiles`, `/api/datasets/catalog`, `/api/satellite/{compare,process,align,analyse,ai/infer,report}`, `/api/geointel/ops`): **All `200 OK` (plus `403` verified for RBAC `viewer` deny and `424,612` B verified Dhubri PDF)**
 

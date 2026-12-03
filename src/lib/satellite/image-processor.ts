@@ -10,6 +10,10 @@ import crypto from 'crypto';
 import { isAllowedSatelliteUrl, validateBbox } from './security';
 import type { SatellitePlatform } from './types';
 
+export function getPythonBinary(): string {
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+
 export interface ProcessSatelliteImageOptions {
   inputUrl: string;
   sceneBbox?: [number, number, number, number] | null;
@@ -132,7 +136,7 @@ export async function processSatelliteAsset(
   }
 
   return new Promise<ProcessedSatelliteResult>((resolve, reject) => {
-    const pythonBin = process.platform === 'win32' ? 'python' : 'python3';
+    const pythonBin = getPythonBinary();
     const proc = spawn(pythonBin, args, { timeout: 35000 });
 
     let stderr = '';

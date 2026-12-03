@@ -12,8 +12,8 @@
 - [x] **Google Earth 3D & GEE Audit:** Non-destructive architectural audit & setup steps documented in `submission/ORBINEX_GOOGLE_EARTH_GEE_ARCHITECTURE_AUDIT.md`.
 - [x] **Quality Gates Verified After Final Edits:**
   - `npx.cmd tsc --noEmit`: `0` errors
-  - `npx.cmd eslint` (6 new/modified TS files): `0` errors, `0` warnings
-  - Targeted Vitest (`11/11` files): `58/58` passed
+  - `npx.cmd eslint` (new/modified TS files): `0` errors, `0` warnings
+  - Targeted Vitest (`13/13` files): `63/63` passed (`/api/health` real runtime probe & `/api/entity/expand` fallback included)
   - Full Vitest (`157` files): `149` passed (`1665` tests), `6` failed (`7` tests — documented baseline/sandbox/missing-data), `2` skipped (`27` tests)
   - Isolated production build (`NEXT_DIST_DIR=.next-prod-verify npm.cmd run build`): `6.5s`, `74/74` pages
 - [x] **Submission Package Reconciled (`submission/`):** `18` synchronized deliverables audited (`ORBINEX_REPORT_ACCURACY_AUDIT.md`, `ORBINEX_FINAL_VERIFIED_STATUS.md`, etc.).

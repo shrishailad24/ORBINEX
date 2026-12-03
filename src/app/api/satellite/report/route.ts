@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs/promises';
 import os from 'os';
 import crypto from 'crypto';
-import { resolveSatelliteInputToPath } from '@/lib/satellite/image-processor';
+import { getPythonBinary, resolveSatelliteInputToPath } from '@/lib/satellite/image-processor';
 import { calculateGeodesicArea } from '@/lib/satellite/providers/small-area-evaluator';
 
 export const maxDuration = 60;
@@ -64,7 +64,7 @@ async function runServerChangeAnalysis(params: {
   if (params.afterDate) pyArgs.push('--after-date', params.afterDate);
 
   await new Promise<void>((resolve, reject) => {
-    const proc = spawn('python', pyArgs);
+    const proc = spawn(getPythonBinary(), pyArgs);
     let stderr = '';
     proc.stderr.on('data', (d) => { stderr += d.toString(); });
     proc.on('close', (code) => {
@@ -322,7 +322,7 @@ export async function POST(request: Request) {
     const scriptPath = path.join(process.cwd(), 'src', 'lib', 'satellite', 'report_generator.py');
 
     await new Promise<void>((resolve, reject) => {
-      const proc = spawn('python', [
+      const proc = spawn(getPythonBinary(), [
         scriptPath,
         '--config-json', configPath,
         '--output-pdf', outputPdfPath,

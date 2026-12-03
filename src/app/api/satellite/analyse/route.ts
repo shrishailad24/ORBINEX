@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs/promises';
 import os from 'os';
 import crypto from 'crypto';
-import { resolveSatelliteInputToPath } from '@/lib/satellite/image-processor';
+import { getPythonBinary, resolveSatelliteInputToPath } from '@/lib/satellite/image-processor';
 
 export const maxDuration = 30;
 
@@ -81,7 +81,7 @@ export async function POST(request: Request) {
     }
 
     await new Promise<void>((resolve, reject) => {
-      const proc = spawn('python', pyArgs);
+      const proc = spawn(getPythonBinary(), pyArgs);
       let stderr = '';
 
       proc.stderr.on('data', (d) => { stderr += d.toString(); });
@@ -102,10 +102,11 @@ export async function POST(request: Request) {
     } catch {}
 
     return NextResponse.json(result);
-  } catch (err: any) {
-    console.error('[ORBINEX] Satellite change analysis error:', err.message);
+  } catch (err: unknown) {
+    const details = err instanceof Error ? err.message : String(err);
+    console.error('[ORBINEX] Satellite change analysis error:', details);
     return NextResponse.json(
-      { error: 'Failed to analyze satellite scenes', details: err.message },
+      { error: 'Failed to analyze satellite scenes', details },
       { status: 500 }
     );
   }
