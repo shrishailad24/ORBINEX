@@ -5,7 +5,7 @@ import os from 'os';
 import path from 'path';
 import { getPythonBinary } from '@/lib/satellite/image-processor';
 
-export type GeeAction = 'health' | 'search' | 'composite' | 'indices' | 'change';
+export type GeeAction = 'health' | 'search' | 'composite' | 'indices' | 'change' | 'export';
 
 export interface GeeWorkerResponse {
   ok: boolean;

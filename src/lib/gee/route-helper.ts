@@ -4,6 +4,8 @@ import { runGeeWorker, httpStatusForGeeResult, type GeeAction } from './client';
 import { validateDateRange, validateGeeAoi, validateMaxCloudCover } from './validation';
 
 export interface SingleWindowBody {
+  provider?: unknown;
+  orbitPass?: unknown;
   aoiId?: string;
   bbox?: unknown;
   geojson?: unknown;
@@ -12,6 +14,16 @@ export interface SingleWindowBody {
   endDate?: unknown;
   maxCloudCover?: unknown;
   limit?: unknown;
+}
+
+const VALID_PROVIDERS = new Set(['sentinel-2', 'sentinel-1', 'landsat']);
+
+export function normalizeProvider(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+  const clean = typeof raw === 'string' && raw.trim() ? raw.trim().toLowerCase() : 'sentinel-2';
+  if (!VALID_PROVIDERS.has(clean)) {
+    return { ok: false, error: `Unsupported provider '${clean}'. Allowed: sentinel-2, sentinel-1, landsat.` };
+  }
+  return { ok: true, value: clean };
 }
 
 export function resolveRequestAoi(body: {
@@ -46,6 +58,11 @@ export async function handleSingleWindowGeeRequest(
     return NextResponse.json({ ok: false, error: 'Invalid JSON request body.' }, { status: 400 });
   }
 
+  const providerCheck = normalizeProvider(body.provider);
+  if (!providerCheck.ok) {
+    return NextResponse.json({ ok: false, error: providerCheck.error }, { status: 400 });
+  }
+
   const aoiCheck = resolveRequestAoi(body);
   if (!aoiCheck.ok) {
     return NextResponse.json({ ok: false, error: aoiCheck.error }, { status: 400 });
@@ -63,7 +80,10 @@ export async function handleSingleWindowGeeRequest(
 
   try {
     const limit = Math.max(1, Math.min(50, Number(body.limit) || 25));
+    const orbitPass = body.orbitPass === 'ASCENDING' || body.orbitPass === 'DESCENDING' ? body.orbitPass : undefined;
     const result = await runGeeWorker(action, {
+      provider: providerCheck.value,
+      orbitPass,
       bbox: aoiCheck.value.bbox,
       geojson: aoiCheck.value.geojson,
       aoiSource: aoiCheck.value.source,

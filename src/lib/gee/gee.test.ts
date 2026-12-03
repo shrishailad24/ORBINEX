@@ -5,9 +5,9 @@ import { getDhubriPilotAoi } from './dhubri-pilot';
 import { validateDateRange, validateGeeAoi, validateMaxCloudCover } from './validation';
 import { getPythonBinary } from '@/lib/satellite/image-processor';
 import { getCesiumViewerMode } from '@/components/geointel/Cesium3DViewer';
-import { classifyGeePanelState } from '@/components/geointel/GeeIntelligencePanel';
+import { classifyGeePanelState, STUDIO_LAYER_CATALOG } from '@/components/geointel/GeeIntelligencePanel';
 
-describe('ORBINEX Google Earth Engine & Cesium 3D Integration Unit Tests', () => {
+describe('ORBINEX Google Earth Engine & Cesium 3D Complete Unit Tests (GEE-01 to GEE-06)', () => {
   it('derives the Dhubri pilot AOI from repository preset with EPSG:4326 provenance', () => {
     const dhubri = getDhubriPilotAoi(10);
     expect(dhubri.id).toBe('dhubri-assam');
@@ -43,33 +43,50 @@ describe('ORBINEX Google Earth Engine & Cesium 3D Integration Unit Tests', () =>
     expect(validateMaxCloudCover(120).ok).toBe(false);
   });
 
-  it('executes Python GEE band math (NDVI B8/B4, McFeeters NDWI B3/B8), QA60/SCL cloud mask, and safe unconfigured init', () => {
+  it('executes Python GEE multi-sensor specs, NDVI/NDWI/MNDWI band math, QA60/SCL/QA_PIXEL cloud masks, and auth fallback', () => {
     const pyScript = `
 import sys, os, json, numpy as np
 sys.path.insert(0, r'${path.join(process.cwd(), 'src', 'lib', 'gee').replace(/\\/g, '\\\\')}')
 import gee_service
 
-# 1. NDVI = (B8 - B4) / (B8 + B4)
+# 1. Sensor specs: Sentinel-2, Sentinel-1, Landsat
+s2 = gee_service.get_sensor_spec('sentinel-2')
+s1 = gee_service.get_sensor_spec('sentinel-1')
+ls = gee_service.get_sensor_spec('landsat')
+assert s2['bands']['NIR'] == 'B8' and s2['bands']['SWIR1'] == 'B11'
+assert s1['supports_optical_indices'] is False and 'VV' in s1['polarizations']
+assert ls['bands']['NIR'] == 'SR_B5' and ls['bands']['SWIR1'] == 'SR_B6'
+
+# 2. NDVI = (NIR - RED) / (NIR + RED)
 ndvi = gee_service.compute_ndvi_array(np.array([0.5, 0.1, 0.0]), np.array([0.1, 0.4, 0.0]))
 assert abs(float(ndvi[0]) - ((0.5 - 0.1) / 0.6)) < 1e-6
 assert float(ndvi[1]) < 0
 assert np.isnan(ndvi[2])
 
-# 2. McFeeters NDWI = (B3 - B8) / (B3 + B8)
+# 3. McFeeters NDWI = (GREEN - NIR) / (GREEN + NIR)
 ndwi = gee_service.compute_mcfeeters_ndwi_array(np.array([0.3, 0.1, 0.0]), np.array([0.05, 0.5, 0.0]))
-assert float(ndwi[0]) > 0.7  # water
-assert float(ndwi[1]) < -0.6 # vegetation
+assert float(ndwi[0]) > 0.7
+assert float(ndwi[1]) < -0.6
 assert np.isnan(ndwi[2])
 
-# 3. Cloud/shadow masking
-assert gee_service.is_s2_pixel_clear(0, 4) is True   # Clear vegetation
-assert gee_service.is_s2_pixel_clear(1 << 10, 4) is False  # Opaque cloud bit
-assert gee_service.is_s2_pixel_clear(1 << 11, 4) is False  # Cirrus bit
-assert gee_service.is_s2_pixel_clear(0, 3) is False  # SCL cloud shadow
-assert gee_service.is_s2_pixel_clear(0, 9) is False  # SCL high prob cloud
+# 4. Xu MNDWI = (GREEN - SWIR1) / (GREEN + SWIR1)
+mndwi = gee_service.compute_mndwi_array(np.array([0.35, 0.1, 0.0]), np.array([0.05, 0.4, 0.0]))
+assert float(mndwi[0]) > 0.7
+assert float(mndwi[1]) < -0.5
+assert np.isnan(mndwi[2])
 
-# 4. Graceful failure when env credentials removed
-env_backup = {k: os.environ.pop(k, None) for k in ('GEE_PROJECT_ID', 'GEE_SERVICE_ACCOUNT_EMAIL', 'GEE_PRIVATE_KEY_JSON', 'GOOGLE_APPLICATION_CREDENTIALS', 'GEE_USE_INTERACTIVE_AUTH')}
+# 5. Cloud/shadow masking (Sentinel-2 + Landsat QA_PIXEL)
+assert gee_service.is_s2_pixel_clear(0, 4) is True
+assert gee_service.is_s2_pixel_clear(1 << 10, 4) is False
+assert gee_service.is_s2_pixel_clear(1 << 11, 4) is False
+assert gee_service.is_s2_pixel_clear(0, 3) is False
+assert gee_service.is_s2_pixel_clear(0, 9) is False
+assert gee_service.is_landsat_pixel_clear(0) is True
+assert gee_service.is_landsat_pixel_clear(1 << 3) is False
+assert gee_service.is_landsat_pixel_clear(1 << 4) is False
+
+# 6. Graceful failure when env credentials removed
+env_backup = {k: os.environ.pop(k, None) for k in ('GEE_PROJECT_ID', 'GEE_SERVICE_ACCOUNT', 'GEE_SERVICE_ACCOUNT_EMAIL', 'GEE_PRIVATE_KEY', 'GEE_PRIVATE_KEY_JSON', 'GOOGLE_APPLICATION_CREDENTIALS', 'GEE_USE_INTERACTIVE_AUTH')}
 try:
     ee_mod, status = gee_service.initialize_ee()
     assert ee_mod is None
@@ -87,7 +104,12 @@ print(json.dumps({"verified": True}))
     expect(res.stdout).toContain('"verified": true');
   });
 
-  it('provides clean frontend & CesiumJS fallback modes when keys/credentials are missing', () => {
+  it('provides clean Cesium fallback, 12-layer Studio catalog, and frontend credential fallbacks', () => {
+    expect(STUDIO_LAYER_CATALOG.length).toBe(12);
+    expect(STUDIO_LAYER_CATALOG.some((l) => l.id === 'mndwi')).toBe(true);
+    expect(STUDIO_LAYER_CATALOG.some((l) => l.id === 'sentinel-1')).toBe(true);
+    expect(STUDIO_LAYER_CATALOG.some((l) => l.id === 'landsat')).toBe(true);
+
     const noKeyCesium = getCesiumViewerMode('');
     expect(noKeyCesium.mode).toBe('open_globe_fallback');
     expect(noKeyCesium.hasGoogleTilesKey).toBe(false);

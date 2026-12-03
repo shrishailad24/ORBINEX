@@ -1,7 +1,19 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Compass, Globe, Info, Layers, Maximize2, Minimize2, RotateCcw, ShieldAlert } from 'lucide-react';
+import {
+  Compass,
+  Globe,
+  Info,
+  Layers,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  Search,
+  ShieldAlert,
+  Square,
+} from 'lucide-react';
+import { searchPlaces } from '@/lib/geosearch';
 
 export interface CesiumViewerModeInfo {
   mode: 'google_photorealistic_3d' | 'open_globe_fallback';
@@ -33,6 +45,11 @@ interface Cesium3DViewerProps {
   bbox: [number, number, number, number];
   center: { lat: number; lng: number };
   apiKeyOverride?: string;
+  overlayTileUrl?: string | null;
+  overlayOpacity?: number;
+  overlayVisible?: boolean;
+  onSelectAoiBbox?: (bbox: [number, number, number, number], label?: string) => void;
+  onSwitchTo2D?: () => void;
 }
 
 declare global {
@@ -43,13 +60,36 @@ declare global {
   }
 }
 
-export function Cesium3DViewer({ aoiName, bbox, center, apiKeyOverride }: Cesium3DViewerProps) {
+export function Cesium3DViewer({
+  aoiName,
+  bbox,
+  center,
+  apiKeyOverride,
+  overlayTileUrl,
+  overlayOpacity = 0.75,
+  overlayVisible = true,
+  onSelectAoiBbox,
+  onSwitchTo2D,
+}: Cesium3DViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const viewerRef = useRef<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const overlayLayerRef = useRef<any>(null);
+  const drawModeRef = useRef(false);
+  const firstCornerRef = useRef<{ lng: number; lat: number } | null>(null);
+  const onSelectRef = useRef(onSelectAoiBbox);
+  useEffect(() => {
+    onSelectRef.current = onSelectAoiBbox;
+  }, [onSelectAoiBbox]);
+
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showAoiOverlay, setShowAoiOverlay] = useState(true);
+  const [draw3DBoxMode, setDraw3DBoxMode] = useState(false);
+  const [drawHint, setDrawHint] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [searching, setSearching] = useState(false);
 
   const apiKey = apiKeyOverride ?? process.env.NEXT_PUBLIC_GOOGLE_MAPS_TILE_API_KEY ?? '';
   const modeInfo = getCesiumViewerMode(apiKey);
@@ -82,6 +122,36 @@ export function Cesium3DViewer({ aoiName, bbox, center, apiKeyOverride }: Cesium
       viewer.camera.zoomOut(height * 0.45);
     }
   };
+
+  const handleSearchNavigate = async () => {
+    if (!searchTerm.trim()) return;
+    setSearching(true);
+    try {
+      const results = await searchPlaces(searchTerm.trim());
+      if (results.length > 0 && viewerRef.current && window.Cesium) {
+        const hit = results[0];
+        const Cesium = window.Cesium;
+        viewerRef.current.camera.flyTo({
+          destination: Cesium.Cartesian3.fromDegrees(hit.lng, hit.lat - 0.08, 22_000),
+          orientation: {
+            heading: Cesium.Math.toRadians(0),
+            pitch: Cesium.Math.toRadians(-45),
+            roll: 0,
+          },
+          duration: 1.0,
+        });
+      }
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  useEffect(() => {
+    drawModeRef.current = draw3DBoxMode;
+    if (!draw3DBoxMode) {
+      firstCornerRef.current = null;
+    }
+  }, [draw3DBoxMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -159,6 +229,37 @@ export function Cesium3DViewer({ aoiName, bbox, center, apiKeyOverride }: Cesium
           }
         }
 
+        // Click-to-select 2-corner AOI rectangle in 3D view
+        const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        handler.setInputAction((movement: any) => {
+          if (!drawModeRef.current) return;
+          const cartesian = viewer.camera.pickEllipsoid(movement.position, viewer.scene.globe.ellipsoid);
+          if (!cartesian) return;
+          const carto = Cesium.Cartographic.fromCartesian(cartesian);
+          const lng = Number(Cesium.Math.toDegrees(carto.longitude).toFixed(6));
+          const lat = Number(Cesium.Math.toDegrees(carto.latitude).toFixed(6));
+
+          if (!firstCornerRef.current) {
+            firstCornerRef.current = { lng, lat };
+            setDrawHint(`Corner 1 pinned [${lat.toFixed(3)}, ${lng.toFixed(3)}] — click opposite corner on globe.`);
+          } else {
+            const c1 = firstCornerRef.current;
+            firstCornerRef.current = null;
+            const pickedBbox: [number, number, number, number] = [
+              Math.min(c1.lng, lng),
+              Math.min(c1.lat, lat),
+              Math.max(c1.lng, lng),
+              Math.max(c1.lat, lat),
+            ];
+            setDraw3DBoxMode(false);
+            setDrawHint(null);
+            if (pickedBbox[0] < pickedBbox[2] && pickedBbox[1] < pickedBbox[3]) {
+              onSelectRef.current?.(pickedBbox, `3D Selected AOI [${pickedBbox[1].toFixed(2)}°, ${pickedBbox[0].toFixed(2)}°]`);
+            }
+          }
+        }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
         const [minLng, minLat, maxLng, maxLat] = bbox;
         const aoiEntity = viewer.entities.add({
           id: 'orbinex-active-aoi',
@@ -200,15 +301,17 @@ export function Cesium3DViewer({ aoiName, bbox, center, apiKeyOverride }: Cesium
     loadCesiumAndInit();
     return () => {
       cancelled = true;
+      overlayLayerRef.current = null;
       if (viewerRef.current && !viewerRef.current.isDestroyed?.()) {
         viewerRef.current.destroy();
       }
       viewerRef.current = null;
     };
-    // Re-initialize only when AOI coordinates or API key mode change meaningfully
+    // Re-initialize only when AOI coordinates or API key change meaningfully
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bbox[0], bbox[1], bbox[2], bbox[3], apiKey]);
 
+  // Keep AOI polygon toggle synced
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
@@ -216,12 +319,43 @@ export function Cesium3DViewer({ aoiName, bbox, center, apiKeyOverride }: Cesium
     if (entity) entity.show = showAoiOverlay;
   }, [showAoiOverlay]);
 
+  // Synchronize GEE derived analytical raster layer into 3D globe
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    const Cesium = window.Cesium;
+    if (!viewer || !Cesium) return;
+
+    if (overlayLayerRef.current) {
+      try {
+        viewer.imageryLayers.remove(overlayLayerRef.current, true);
+      } catch {
+        // Ignore cleanup errors
+      }
+      overlayLayerRef.current = null;
+    }
+
+    if (overlayTileUrl && overlayVisible) {
+      try {
+        const layer = viewer.imageryLayers.addImageryProvider(
+          new Cesium.UrlTemplateImageryProvider({
+            url: overlayTileUrl,
+            credit: 'Google Earth Engine Analytical Layer',
+          }),
+        );
+        layer.alpha = overlayOpacity;
+        overlayLayerRef.current = layer;
+      } catch (e) {
+        console.warn('[ORBINEX][Cesium3D] Analytical tile overlay warning:', e);
+      }
+    }
+  }, [overlayTileUrl, overlayVisible, overlayOpacity]);
+
   return (
     <div className="rounded-lg border border-cyan-500/30 bg-black/70 overflow-hidden space-y-2 p-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[9.5px]">
         <div className="flex items-center gap-2">
           <Globe className="w-3.5 h-3.5 text-[#00E5FF]" />
-          <span className="font-bold text-white uppercase tracking-wider">CesiumJS 3D Scene</span>
+          <span className="font-bold text-white uppercase tracking-wider">Google Earth 3D Explorer</span>
           <span
             className={`px-1.5 py-0.5 rounded text-[8px] font-bold border ${
               modeInfo.hasGoogleTilesKey
@@ -233,14 +367,32 @@ export function Cesium3DViewer({ aoiName, bbox, center, apiKeyOverride }: Cesium
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
+          {onSelectAoiBbox && (
+            <button
+              type="button"
+              onClick={() => {
+                setDraw3DBoxMode((v) => !v);
+                setDrawHint(draw3DBoxMode ? null : 'Click 2 opposite corners on the 3D globe to capture a shared AOI.');
+              }}
+              className={`px-2 py-1 rounded border text-[8.5px] flex items-center gap-1 ${
+                draw3DBoxMode
+                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 font-bold'
+                  : 'bg-white/5 hover:bg-white/10 border-white/15 text-slate-200'
+              }`}
+              title="Select AOI rectangle directly on 3D globe"
+            >
+              <Square className="w-2.5 h-2.5" />
+              <span>{draw3DBoxMode ? 'Picking 3D Box...' : 'Select 3D AOI'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => flyToAoi(-45)}
             className="px-2 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 text-[8.5px] flex items-center gap-1"
           >
             <Compass className="w-2.5 h-2.5 text-[#00E5FF]" />
-            <span>3D Tilt</span>
+            <span>Reset / 3D</span>
           </button>
           <button
             type="button"
@@ -278,8 +430,46 @@ export function Cesium3DViewer({ aoiName, bbox, center, apiKeyOverride }: Cesium
             <Layers className="w-2.5 h-2.5" />
             <span>AOI</span>
           </button>
+          {onSwitchTo2D && (
+            <button
+              type="button"
+              onClick={onSwitchTo2D}
+              className="px-2 py-1 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-[8.5px]"
+            >
+              2D Map View
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Location Fly-To Bar */}
+      <div className="flex gap-1.5 text-[9px]">
+        <input
+          type="text"
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') handleSearchNavigate();
+          }}
+          placeholder="Fly 3D camera to place (e.g. Dhubri, Bengaluru)..."
+          className="flex-1 bg-black/70 border border-white/15 rounded px-2 py-1 text-white placeholder:text-slate-500"
+        />
+        <button
+          type="button"
+          disabled={searching}
+          onClick={handleSearchNavigate}
+          className="px-2.5 py-1 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 font-bold flex items-center gap-1"
+        >
+          <Search className="w-2.5 h-2.5" />
+          <span>{searching ? '...' : 'Go'}</span>
+        </button>
+      </div>
+
+      {drawHint && (
+        <div className="p-1.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-[8.5px]">
+          {drawHint}
+        </div>
+      )}
 
       {modeInfo.setupMessage && (
         <div className="p-2 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[8.5px] flex items-start gap-2">
@@ -288,7 +478,7 @@ export function Cesium3DViewer({ aoiName, bbox, center, apiKeyOverride }: Cesium
         </div>
       )}
 
-      <div className="relative h-[260px] w-full rounded border border-white/10 overflow-hidden bg-slate-950">
+      <div className="relative h-[270px] w-full rounded border border-white/10 overflow-hidden bg-slate-950">
         <div ref={containerRef} className="w-full h-full" />
         {status === 'loading' && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/70 text-cyan-300 text-[10px]">

@@ -2735,6 +2735,43 @@ export default function SatelliteComparePanel({
         activeAoiName={drawnAOI?.name || activeLocation.name}
         activeBbox={drawnAOI?.bbox || currentBbox}
         activeCenter={{ lat: activeLocation.lat, lng: activeLocation.lng }}
+        onApplySharedAoi={(shared) => {
+          const [minLng, minLat, maxLng, maxLat] = shared.bbox;
+          const centerLat = (minLat + maxLat) / 2;
+          const centerLng = (minLng + maxLng) / 2;
+          const coords = [
+            [minLng, minLat],
+            [maxLng, minLat],
+            [maxLng, maxLat],
+            [minLng, maxLat],
+            [minLng, minLat],
+          ];
+          setActiveLocation({
+            name: shared.name,
+            focus: 'Shared GEE / 3D AOI',
+            lat: centerLat,
+            lng: centerLng,
+            defaultZoom: 12,
+          });
+          onUpdateAOI?.({
+            id: `aoi-shared-${Date.now()}`,
+            name: shared.name,
+            kind: 'rectangle',
+            coords,
+            bbox: shared.bbox,
+            center: [centerLat, centerLng],
+            areaKm2: shared.areaKm2,
+          });
+          onLocate?.(centerLat, centerLng, 12);
+        }}
+        onProject2DLayer={(tileUrl, opacity) => {
+          onProjectImagery?.({
+            beforeScene: null,
+            afterScene: null,
+            tileUrl,
+            opacity,
+          });
+        }}
       />
     </AnimatePresence>
   );

@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { httpStatusForGeeResult, runGeeWorker } from '@/lib/gee/client';
-import { resolveRequestAoi } from '@/lib/gee/route-helper';
+import { normalizeProvider, resolveRequestAoi } from '@/lib/gee/route-helper';
 import { validateDateRange, validateMaxCloudCover } from '@/lib/gee/validation';
 
 export const maxDuration = 60;
 
 interface ChangeRequestBody {
+  provider?: unknown;
+  orbitPass?: unknown;
   aoiId?: string;
   bbox?: unknown;
   geojson?: unknown;
@@ -23,6 +25,11 @@ export async function POST(request: Request) {
     body = (await request.json()) as ChangeRequestBody;
   } catch {
     return NextResponse.json({ ok: false, error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+
+  const providerCheck = normalizeProvider(body.provider);
+  if (!providerCheck.ok) {
+    return NextResponse.json({ ok: false, error: providerCheck.error }, { status: 400 });
   }
 
   const aoiCheck = resolveRequestAoi(body);
@@ -46,7 +53,10 @@ export async function POST(request: Request) {
   }
 
   try {
+    const orbitPass = body.orbitPass === 'ASCENDING' || body.orbitPass === 'DESCENDING' ? body.orbitPass : undefined;
     const result = await runGeeWorker('change', {
+      provider: providerCheck.value,
+      orbitPass,
       bbox: aoiCheck.value.bbox,
       geojson: aoiCheck.value.geojson,
       aoiSource: aoiCheck.value.source,
