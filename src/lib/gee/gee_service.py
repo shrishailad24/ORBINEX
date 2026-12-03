@@ -110,6 +110,44 @@ def is_landsat_pixel_clear(qa_pixel_val: int) -> bool:
     return (int(qa_pixel_val) & (1 << 3)) == 0 and (int(qa_pixel_val) & (1 << 4)) == 0
 
 
+def compute_valid_overlap_pct(
+    before_valid_mask: np.ndarray,
+    after_valid_mask: np.ndarray,
+    aoi_mask: Optional[np.ndarray] = None,
+) -> float:
+    """Computes percentage of AOI pixels with valid (non-cloud, non-nodata) overlap across both windows."""
+    b = np.asarray(before_valid_mask, dtype=bool)
+    a = np.asarray(after_valid_mask, dtype=bool)
+    if b.shape != a.shape:
+        raise ValueError("Before and after validity masks must have identical shapes")
+    if aoi_mask is not None:
+        aoi = np.asarray(aoi_mask, dtype=bool)
+        if aoi.shape != b.shape:
+            raise ValueError("AOI mask must match validity mask shape")
+        total = int(np.count_nonzero(aoi))
+        if total == 0:
+            return 0.0
+        overlap = int(np.count_nonzero(b & a & aoi))
+    else:
+        total = int(b.size)
+        if total == 0:
+            return 0.0
+        overlap = int(np.count_nonzero(b & a))
+    return round((overlap / total) * 100.0, 2)
+
+
+def build_geotiff_download_params(geom: Any, scale: int = 20) -> Dict[str, Any]:
+    """Builds supported Earth Engine getDownloadURL parameters for multi-band GeoTIFF (non-COG)."""
+    return {
+        "name": "orbinex_gee_export",
+        "scale": int(scale),
+        "region": geom,
+        "format": "GEO_TIFF",
+        "crs": "EPSG:4326",
+        "filePerBand": False,
+    }
+
+
 def parse_service_account_key_data(raw_value: str) -> str:
     """Resolves private key JSON from raw JSON string, base64-encoded JSON, or a file path."""
     cleaned = raw_value.strip()
@@ -356,18 +394,11 @@ def _extract_scene_records(collection: Any, provider: str, limit: int = 25) -> L
     return scenes
 
 
-def _safe_geotiff_url(image: Any, geom: Any, bands: List[str], scale: int = 20, cog: bool = False) -> Optional[str]:
+def _safe_geotiff_url(image: Any, geom: Any, bands: List[str], scale: int = 20) -> Optional[str]:
+    """Requests a homogeneous float32 multi-band GeoTIFF download URL via getDownloadURL."""
     try:
-        params: Dict[str, Any] = {
-            "name": "orbinex_gee_export",
-            "scale": scale,
-            "region": geom,
-            "format": "GEO_TIFF",
-            "crs": "EPSG:4326",
-        }
-        if cog:
-            params["filePerBand"] = False
-        return image.select(bands).clip(geom).getDownloadURL(params)
+        params = build_geotiff_download_params(geom=geom, scale=scale)
+        return image.select(bands).toFloat().clip(geom).getDownloadURL(params)
     except Exception:
         return None
 
@@ -486,7 +517,7 @@ def action_composite(payload: Dict[str, Any]) -> Dict[str, Any]:
         export_bands = ["RED", "GREEN", "BLUE", "NIR", "SWIR1"]
         layer_key = "landsat_composite" if provider == "landsat" else "rgb_composite"
 
-    geotiff_url = _safe_geotiff_url(composite, geom, export_bands, scale=scale, cog=True)
+    geotiff_url = _safe_geotiff_url(composite, geom, export_bands, scale=scale)
 
     return {
         "ok": True,
@@ -503,6 +534,7 @@ def action_composite(payload: Dict[str, Any]) -> Dict[str, Any]:
         "exports": {
             "geotiff_url": geotiff_url,
             "format": "GEO_TIFF",
+            "cloud_optimized": False,
             "scale_meters": scale,
         },
         "provenance": {
@@ -590,7 +622,7 @@ def action_indices(payload: Dict[str, Any]) -> Dict[str, Any]:
     ndwi_tile = _tile_url_from_map_id(ndwi.getMapId({"min": -0.5, "max": 0.5, "palette": ["#a16207", "#e5e7eb", "#38bdf8", "#1d4ed8"]}))
     mndwi_tile = _tile_url_from_map_id(mndwi.getMapId({"min": -0.5, "max": 0.6, "palette": ["#92400e", "#cbd5e1", "#06b6d4", "#1e3a8a"]}))
     built_tile = _tile_url_from_map_id(bare_built_candidate.selfMask().getMapId({"palette": ["#f59e0b"]}))
-    geotiff_url = _safe_geotiff_url(stacked, geom, ["NDVI", "NDWI", "MNDWI"], scale=scale, cog=True)
+    geotiff_url = _safe_geotiff_url(stacked, geom, ["NDVI", "NDWI", "MNDWI"], scale=scale)
 
     return {
         "ok": True,
@@ -639,6 +671,7 @@ def action_indices(payload: Dict[str, Any]) -> Dict[str, Any]:
             "bands": ["NDVI", "NDWI", "MNDWI"],
             "scale_meters": scale,
             "format": "GEO_TIFF",
+            "cloud_optimized": False,
         },
         "provenance": {
             "collection_id": spec["collection_id"],
@@ -689,16 +722,27 @@ def action_change(payload: Dict[str, Any]) -> Dict[str, Any]:
         d_vv = a_comp.select("VV").subtract(b_comp.select("VV")).rename("dVV")
         d_vh = a_comp.select("VH").subtract(b_comp.select("VH")).rename("dVH")
         change_mask = d_vv.abs().gt(2.5).Or(d_vh.abs().gt(2.5)).rename("sar_change_mask")
+        overlap_mask = (
+            b_comp.select("VV").mask().gt(0)
+            .And(a_comp.select("VV").mask().gt(0))
+            .unmask(0)
+            .clip(geom)
+            .rename("valid_overlap_mask")
+        )
         stats = ee.Image.cat([d_vv, d_vh, change_mask]).reduceRegion(
             reducer=ee.Reducer.mean(), geometry=geom, scale=scale, maxPixels=int(1e8), bestEffort=True
         ).getInfo() or {}
-        if stats.get("dVV") is None:
+        overlap_stats = overlap_mask.reduceRegion(
+            reducer=ee.Reducer.mean(), geometry=geom, scale=scale, maxPixels=int(1e8), bestEffort=True
+        ).getInfo() or {}
+        valid_overlap_pct = round(float(overlap_stats.get("valid_overlap_mask") or 0.0) * 100.0, 2)
+        if stats.get("dVV") is None or valid_overlap_pct <= 0.0:
             return {"ok": False, "code": "NO_VALID_OVERLAP", "message": "Sentinel-1 windows have no overlapping SAR coverage."}
 
         before_tile = _tile_url_from_map_id(b_comp.select("VV").getMapId({"min": -25, "max": 0}))
         after_tile = _tile_url_from_map_id(a_comp.select("VV").getMapId({"min": -25, "max": 0}))
         heat_tile = _tile_url_from_map_id(d_vv.abs().getMapId({"min": 0, "max": 6, "palette": ["#0f172a", "#f59e0b", "#ef4444"]}))
-        geotiff_url = _safe_geotiff_url(ee.Image.cat([d_vv, d_vh]), geom, ["dVV", "dVH"], scale=scale, cog=True)
+        geotiff_url = _safe_geotiff_url(ee.Image.cat([d_vv, d_vh]), geom, ["dVV", "dVH"], scale=scale)
         vectors = _extract_change_vectors(ee, change_mask, geom, scale=30)
 
         return {
@@ -714,6 +758,7 @@ def action_change(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "dvv_mean_db": round(float(stats["dVV"]), 3),
                 "dvh_mean_db": round(float(stats["dVH"]), 3) if stats.get("dVH") is not None else None,
                 "sar_change_pct": round(float(stats.get("sar_change_mask") or 0.0) * 100.0, 2),
+                "valid_overlap_pct": valid_overlap_pct,
                 "threshold_db": 2.5,
             },
             "layers": {
@@ -722,7 +767,7 @@ def action_change(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "change_heatmap": {"tile_url": heat_tile},
             },
             "change_vectors": {"type": "FeatureCollection", "features": vectors},
-            "exports": {"geotiff_url": geotiff_url, "bands": ["dVV", "dVH"], "scale_meters": scale, "format": "GEO_TIFF"},
+            "exports": {"geotiff_url": geotiff_url, "bands": ["dVV", "dVH"], "scale_meters": scale, "format": "GEO_TIFF", "cloud_optimized": False},
             "provenance": {
                 "collection_id": spec["collection_id"],
                 "scale_meters": scale,
@@ -753,12 +798,26 @@ def action_change(payload: Dict[str, Any]) -> Dict[str, Any]:
     water_loss_mask = d_mndwi.lt(-0.15).rename("water_loss_mask")
     combined_change = veg_loss_mask.Or(veg_gain_mask).Or(water_gain_mask).Or(water_loss_mask).rename("combined_change")
 
+    overlap_mask = (
+        b_ndvi.mask().gt(0)
+        .And(a_ndvi.mask().gt(0))
+        .And(b_mndwi.mask().gt(0))
+        .And(a_mndwi.mask().gt(0))
+        .unmask(0)
+        .clip(geom)
+        .rename("valid_overlap_mask")
+    )
+
     stack = ee.Image.cat([b_ndvi, a_ndvi, d_ndvi, b_ndwi, a_ndwi, d_ndwi, b_mndwi, a_mndwi, d_mndwi, veg_loss_mask, veg_gain_mask, water_gain_mask, water_loss_mask, combined_change])
     stats = stack.reduceRegion(
         reducer=ee.Reducer.mean(), geometry=geom, scale=scale, maxPixels=int(1e8), bestEffort=True
     ).getInfo() or {}
+    overlap_stats = overlap_mask.reduceRegion(
+        reducer=ee.Reducer.mean(), geometry=geom, scale=scale, maxPixels=int(1e8), bestEffort=True
+    ).getInfo() or {}
+    valid_overlap_pct = round(float(overlap_stats.get("valid_overlap_mask") or 0.0) * 100.0, 2)
 
-    if stats.get("dNDVI") is None:
+    if stats.get("dNDVI") is None or valid_overlap_pct <= 0.0:
         return {
             "ok": False,
             "code": "NO_VALID_OVERLAP",
@@ -770,7 +829,7 @@ def action_change(payload: Dict[str, Any]) -> Dict[str, Any]:
     dndvi_tile = _tile_url_from_map_id(d_ndvi.getMapId({"min": -0.4, "max": 0.4, "palette": ["#dc2626", "#f8fafc", "#16a34a"]}))
     dndwi_tile = _tile_url_from_map_id(d_mndwi.getMapId({"min": -0.4, "max": 0.4, "palette": ["#d97706", "#f8fafc", "#0284c7"]}))
     heat_tile = _tile_url_from_map_id(d_ndvi.abs().max(d_mndwi.abs()).getMapId({"min": 0, "max": 0.5, "palette": ["#0f172a", "#f59e0b", "#ef4444"]}))
-    geotiff_url = _safe_geotiff_url(ee.Image.cat([d_ndvi, d_ndwi, d_mndwi]), geom, ["dNDVI", "dNDWI", "dMNDWI"], scale=scale, cog=True)
+    geotiff_url = _safe_geotiff_url(ee.Image.cat([d_ndvi, d_ndwi, d_mndwi]), geom, ["dNDVI", "dNDWI", "dMNDWI"], scale=scale)
     vectors = _extract_change_vectors(ee, combined_change, geom, scale=max(scale, 30))
 
     return {
@@ -794,6 +853,7 @@ def action_change(payload: Dict[str, Any]) -> Dict[str, Any]:
             "water_gain_pct": round(float(stats.get("water_gain_mask") or 0.0) * 100.0, 2),
             "water_loss_pct": round(float(stats.get("water_loss_mask") or 0.0) * 100.0, 2),
             "combined_change_pct": round(float(stats.get("combined_change") or 0.0) * 100.0, 2),
+            "valid_overlap_pct": valid_overlap_pct,
             "threshold_delta": 0.15,
         },
         "layers": {
@@ -812,6 +872,7 @@ def action_change(payload: Dict[str, Any]) -> Dict[str, Any]:
             "bands": ["dNDVI", "dNDWI", "dMNDWI"],
             "scale_meters": scale,
             "format": "GEO_TIFF",
+            "cloud_optimized": False,
         },
         "provenance": {
             "collection_id": spec["collection_id"],
@@ -829,7 +890,7 @@ def action_change(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def action_export(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Generates bounded COG/GeoTIFF export URL using active GEE composite + indices."""
+    """Generates bounded standard multi-band GeoTIFF download URL (non-COG) from active composite/indices."""
     res = action_indices(payload) if payload.get("provider", "sentinel-2") != "sentinel-1" else action_composite(payload)
     if not res.get("ok"):
         return res
@@ -838,7 +899,8 @@ def action_export(payload: Dict[str, Any]) -> Dict[str, Any]:
         "status": "completed",
         "provider": res.get("provider"),
         "output_url": (res.get("exports") or {}).get("geotiff_url"),
-        "format": payload.get("format", "cog").upper(),
+        "format": "GEO_TIFF",
+        "cloud_optimized": False,
         "provenance": res.get("provenance"),
     }
 

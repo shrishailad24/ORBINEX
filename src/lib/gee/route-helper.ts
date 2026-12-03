@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { authenticateGeeRequest, checkGeeRateLimit } from './auth';
 import { getDhubriPilotAoi } from './dhubri-pilot';
 import { runGeeWorker, httpStatusForGeeResult, type GeeAction } from './client';
 import { validateDateRange, validateGeeAoi, validateMaxCloudCover } from './validation';
@@ -51,6 +52,14 @@ export async function handleSingleWindowGeeRequest(
   request: Request,
   action: Extract<GeeAction, 'search' | 'composite' | 'indices'>,
 ) {
+  const rateLimited = checkGeeRateLimit(request, action, 20);
+  if (rateLimited) return rateLimited;
+
+  const auth = authenticateGeeRequest(request);
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, code: auth.code, error: auth.error }, { status: auth.status });
+  }
+
   let body: SingleWindowBody;
   try {
     body = (await request.json()) as SingleWindowBody;

@@ -1,14 +1,17 @@
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
+import { canAccessOwnedResource, type GeeAuthenticatedActor } from './auth';
 import { runGeeWorker } from './client';
+import { atomicWriteFile, withFileLock } from './storage';
 import type { NormalizedAoi } from './validation';
 
-export type GeeExportFormat = 'geotiff' | 'cog' | 'geojson' | 'csv';
+export type GeeExportFormat = 'geotiff' | 'geojson' | 'csv';
 export type GeeJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'blocked_unconfigured';
 
 export interface GeeExportJobRecord {
   jobId: string;
+  ownerId?: string;
   status: GeeJobStatus;
   provider: string;
   format: GeeExportFormat;
@@ -24,7 +27,7 @@ export interface GeeExportJobRecord {
 
 const JOB_STORE_PATH = () => path.join(process.cwd(), '.cache', 'orbinex-data', 'gee-jobs.json');
 
-async function readJobs(): Promise<GeeExportJobRecord[]> {
+async function readJobsUnlocked(): Promise<GeeExportJobRecord[]> {
   try {
     const raw = await fs.readFile(JOB_STORE_PATH(), 'utf-8');
     const parsed = JSON.parse(raw) as GeeExportJobRecord[];
@@ -34,22 +37,28 @@ async function readJobs(): Promise<GeeExportJobRecord[]> {
   }
 }
 
-async function writeJobs(jobs: GeeExportJobRecord[]): Promise<void> {
+async function appendJobSerialized(job: GeeExportJobRecord): Promise<void> {
   const storePath = JOB_STORE_PATH();
-  await fs.mkdir(path.dirname(storePath), { recursive: true });
-  await fs.writeFile(storePath, JSON.stringify(jobs.slice(0, 100), null, 2), 'utf-8');
+  await withFileLock(storePath, async () => {
+    const all = await readJobsUnlocked();
+    all.unshift(job);
+    await atomicWriteFile(storePath, JSON.stringify(all.slice(0, 100), null, 2));
+  });
 }
 
 export async function getGeeJob(jobId: string): Promise<GeeExportJobRecord | null> {
-  const jobs = await readJobs();
+  const jobs = await withFileLock(JOB_STORE_PATH(), readJobsUnlocked);
   return jobs.find((j) => j.jobId === jobId) || null;
 }
 
-export async function listGeeJobs(): Promise<GeeExportJobRecord[]> {
-  return readJobs();
+export async function listGeeJobs(actor?: GeeAuthenticatedActor | null): Promise<GeeExportJobRecord[]> {
+  const jobs = await withFileLock(JOB_STORE_PATH(), readJobsUnlocked);
+  if (!actor) return [];
+  return jobs.filter((j) => canAccessOwnedResource(actor, j.ownerId));
 }
 
 export async function createAndExecuteGeeExportJob(params: {
+  ownerId: string;
   provider: string;
   format: GeeExportFormat;
   aoi: NormalizedAoi;
@@ -64,12 +73,18 @@ export async function createAndExecuteGeeExportJob(params: {
 
   const job: GeeExportJobRecord = {
     jobId,
+    ownerId: params.ownerId,
     status: 'running',
     provider: params.provider,
     format: params.format,
     aoi: params.aoi,
     dateRange: { start: params.startDate, end: params.endDate },
-    processingConfig: { maxCloudCover: params.maxCloudCover, crs: params.aoi.crs },
+    processingConfig: {
+      maxCloudCover: params.maxCloudCover,
+      crs: params.aoi.crs,
+      cloudOptimized: false,
+      exportMechanism: params.format === 'geotiff' ? 'GEE getDownloadURL (GEO_TIFF)' : 'ORBINEX local artifact',
+    },
     sourceImagery: `Earth Engine (${params.provider})`,
     outputLocation: null,
     error: null,
@@ -80,25 +95,22 @@ export async function createAndExecuteGeeExportJob(params: {
   if (params.format === 'csv' || params.format === 'geojson') {
     const ext = params.format === 'csv' ? 'csv' : 'geojson';
     const outFile = path.join(process.cwd(), '.cache', 'orbinex-data', `${jobId}.${ext}`);
-    await fs.mkdir(path.dirname(outFile), { recursive: true });
     const content =
       params.format === 'csv'
         ? params.csvPayload || `aoi_bbox,area_km2,provider,start,end\n"${params.aoi.bbox.join(',')}",${params.aoi.areaKm2},${params.provider},${params.startDate},${params.endDate}\n`
         : JSON.stringify(params.geojsonPayload || { type: 'Feature', geometry: params.aoi.geojson, properties: { aoi: params.aoi } }, null, 2);
-    await fs.writeFile(outFile, content, 'utf-8');
+    await atomicWriteFile(outFile, content);
     job.status = 'completed';
     job.outputLocation = `/api/gee/jobs/${jobId}?download=1`;
     job.updatedAt = new Date().toISOString();
-    const all = await readJobs();
-    all.unshift(job);
-    await writeJobs(all);
+    await appendJobSerialized(job);
     return job;
   }
 
   try {
     const res = await runGeeWorker('export', {
       provider: params.provider,
-      format: params.format,
+      format: 'geotiff',
       bbox: params.aoi.bbox,
       geojson: params.aoi.geojson,
       aoiSource: params.aoi.source,
@@ -123,8 +135,6 @@ export async function createAndExecuteGeeExportJob(params: {
   }
 
   job.updatedAt = new Date().toISOString();
-  const all = await readJobs();
-  all.unshift(job);
-  await writeJobs(all);
+  await appendJobSerialized(job);
   return job;
 }

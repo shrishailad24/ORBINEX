@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { authenticateGeeRequest, checkGeeRateLimit } from '@/lib/gee/auth';
 import { httpStatusForGeeResult, runGeeWorker } from '@/lib/gee/client';
 import { normalizeProvider, resolveRequestAoi } from '@/lib/gee/route-helper';
 import { validateDateRange, validateMaxCloudCover } from '@/lib/gee/validation';
@@ -20,6 +21,14 @@ interface ChangeRequestBody {
 }
 
 export async function POST(request: Request) {
+  const rateLimited = checkGeeRateLimit(request, 'change', 15);
+  if (rateLimited) return rateLimited;
+
+  const auth = authenticateGeeRequest(request);
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, code: auth.code, error: auth.error }, { status: auth.status });
+  }
+
   let body: ChangeRequestBody;
   try {
     body = (await request.json()) as ChangeRequestBody;

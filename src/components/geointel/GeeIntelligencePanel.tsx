@@ -49,6 +49,49 @@ export const STUDIO_LAYER_CATALOG = [
   { id: 'aoi_boundary', label: 'AOI boundary', purpose: 'Selected study region (EPSG:4326)', legend: '#00E5FF Polygon' },
 ] as const;
 
+export interface StudioLayerSources {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  indicesResult?: any | null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  changeResult?: any | null;
+}
+
+export function resolveStudioLayerTileUrl(layerId: string, sources: StudioLayerSources): string | null {
+  const { indicesResult, changeResult } = sources;
+  if (layerId === 'sentinel-2') {
+    return (
+      indicesResult?.layers?.rgb_composite?.tile_url ||
+      (changeResult?.provider === 'sentinel-2' || !changeResult?.provider
+        ? changeResult?.layers?.after_rgb?.tile_url
+        : null) ||
+      null
+    );
+  }
+  if (layerId === 'sentinel-1') {
+    return (
+      indicesResult?.layers?.sentinel1_sar?.tile_url ||
+      changeResult?.layers?.after_sar?.tile_url ||
+      null
+    );
+  }
+  if (layerId === 'landsat') {
+    return (
+      indicesResult?.layers?.landsat_composite?.tile_url ||
+      indicesResult?.layers?.landsat?.tile_url ||
+      (changeResult?.provider === 'landsat' ? changeResult?.layers?.after_rgb?.tile_url : null) ||
+      null
+    );
+  }
+  if (layerId === 'ndvi') return indicesResult?.layers?.ndvi?.tile_url || null;
+  if (layerId === 'ndwi') return indicesResult?.layers?.ndwi?.tile_url || null;
+  if (layerId === 'mndwi') return indicesResult?.layers?.mndwi?.tile_url || null;
+  if (layerId === 'vegetation_change') return changeResult?.layers?.vegetation_change?.tile_url || null;
+  if (layerId === 'water_change') return changeResult?.layers?.water_change?.tile_url || null;
+  if (layerId === 'built_up_candidate') return indicesResult?.layers?.built_up_candidate?.tile_url || null;
+  if (layerId === 'change_heatmap') return changeResult?.layers?.change_heatmap?.tile_url || null;
+  return null;
+}
+
 export function classifyGeePanelState(params: {
   healthLoading: boolean;
   geeReady: boolean;
@@ -205,19 +248,8 @@ export function GeeIntelligencePanel({
     healthMessage: healthInfo?.message,
   });
 
-  const getTileForLayer = (layerId: string): string | null => {
-    if (layerId === 'sentinel-2') return indicesResult?.layers?.rgb_composite?.tile_url || changeResult?.layers?.after_rgb?.tile_url || null;
-    if (layerId === 'sentinel-1') return changeResult?.layers?.after_sar?.tile_url || null;
-    if (layerId === 'landsat') return indicesResult?.layers?.landsat?.tile_url || changeResult?.layers?.after_rgb?.tile_url || null;
-    if (layerId === 'ndvi') return indicesResult?.layers?.ndvi?.tile_url || null;
-    if (layerId === 'ndwi') return indicesResult?.layers?.ndwi?.tile_url || null;
-    if (layerId === 'mndwi') return indicesResult?.layers?.mndwi?.tile_url || null;
-    if (layerId === 'vegetation_change') return changeResult?.layers?.vegetation_change?.tile_url || null;
-    if (layerId === 'water_change') return changeResult?.layers?.water_change?.tile_url || null;
-    if (layerId === 'built_up_candidate') return indicesResult?.layers?.built_up_candidate?.tile_url || null;
-    if (layerId === 'change_heatmap') return changeResult?.layers?.change_heatmap?.tile_url || null;
-    return null;
-  };
+  const getTileForLayer = (layerId: string): string | null =>
+    resolveStudioLayerTileUrl(layerId, { indicesResult, changeResult });
 
   const activeTileUrl = getTileForLayer(activeLayerId);
 
@@ -392,7 +424,7 @@ export function GeeIntelligencePanel({
     }
   };
 
-  const runExportJob = async (format: 'cog' | 'geojson' | 'csv') => {
+  const runExportJob = async (format: 'geotiff' | 'geojson' | 'csv') => {
     setRequestLoading(true);
     setErrorMsg(null);
     try {
@@ -463,7 +495,7 @@ export function GeeIntelligencePanel({
     if (!confirm('Human Review Check: Publish verified GEE change metrics to ORBINEX Operations Event Bus?')) return;
     const res = await fetch('/api/geointel/ops', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-orbinex-role': 'analyst' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'evaluate_alerts',
         aoiName: `${effectiveName} (GEE ${provider})`,
@@ -593,11 +625,11 @@ export function GeeIntelligencePanel({
                   >
                     {savedAois.map((a) => (
                       <option key={a.aoiId} value={a.aoiId}>
-                        {a.name} ({a.areaKm2} km²){a.verified ? ' ✓' : ''}
+                        {a.name} ({a.areaKm2} km²){a.verified ? ' ✓' : ' (Unverified / Approx.)'}
                       </option>
                     ))}
                     {!savedAois.some((a) => a.aoiId === 'dhubri-assam') && (
-                      <option value="dhubri-assam">{dhubriPilot.name} ({dhubriPilot.areaKm2} km²)</option>
+                      <option value="dhubri-assam">{dhubriPilot.name} ({dhubriPilot.areaKm2} km²) (Approx. Pilot)</option>
                     )}
                     {activeBbox && <option value="workspace">Active Map AOI ({activeAoiName || 'Workspace'})</option>}
                   </select>
@@ -629,6 +661,13 @@ export function GeeIntelligencePanel({
 
                 <div className="text-[8px] text-slate-400">
                   <b>Active:</b> {effectiveName} · [{effectiveBbox.map((n) => n.toFixed(4)).join(', ')}] · {selectedSaved?.source || dhubriPilot.source}
+                  {(selectedAoiId === 'dhubri-assam' || selectedSaved?.verified === false) && (
+                    <span className="block text-amber-300/90 mt-0.5">
+                      {selectedSaved?.aoiId === 'dhubri-assam' || selectedAoiId === 'dhubri-assam'
+                        ? dhubriPilot.boundaryNote
+                        : 'User-defined AOI boundary is unverified.'}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -707,7 +746,7 @@ export function GeeIntelligencePanel({
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <span className="text-slate-300 font-bold uppercase">Exports, Reports &amp; Ops Integration</span>
                   <div className="flex flex-wrap gap-1">
-                    <button type="button" onClick={() => runExportJob('cog')} className="px-2 py-0.5 rounded bg-white/5 border border-white/15 text-slate-200">COG Export</button>
+                    <button type="button" onClick={() => runExportJob('geotiff')} className="px-2 py-0.5 rounded bg-white/5 border border-white/15 text-slate-200">GeoTIFF Export</button>
                     <button type="button" onClick={() => runExportJob('geojson')} className="px-2 py-0.5 rounded bg-white/5 border border-white/15 text-slate-200">GeoJSON</button>
                     <button type="button" onClick={() => runExportJob('csv')} className="px-2 py-0.5 rounded bg-white/5 border border-white/15 text-slate-200">CSV</button>
                     <button type="button" onClick={handleDownloadGeePdf} className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-200 font-bold flex items-center gap-1">
@@ -759,6 +798,7 @@ export function GeeIntelligencePanel({
                       {changeResult.comparison.dmndwi_mean != null && <div><b>dMNDWI Mean:</b> {changeResult.comparison.dmndwi_mean}</div>}
                       {changeResult.comparison.dvv_mean_db != null && <div><b>SAR dVV Mean:</b> {changeResult.comparison.dvv_mean_db} dB</div>}
                       {changeResult.comparison.combined_change_pct != null && <div><b>Combined Change:</b> {changeResult.comparison.combined_change_pct}%</div>}
+                      {changeResult.comparison.valid_overlap_pct != null && <div><b>Valid Overlap:</b> {changeResult.comparison.valid_overlap_pct}%</div>}
                     </div>
                   )}
                   {searchResult?.scenes && (

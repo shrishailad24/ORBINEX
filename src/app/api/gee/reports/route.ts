@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { checkGeeRateLimit, requireGeeRole } from '@/lib/gee/auth';
 import { runGeeWorker } from '@/lib/gee/client';
 import { normalizeProvider, resolveRequestAoi } from '@/lib/gee/route-helper';
 import { validateDateRange, validateMaxCloudCover } from '@/lib/gee/validation';
@@ -12,6 +13,14 @@ export const maxDuration = 60;
  * when credentials are absent (never fabricating imagery or scores).
  */
 export async function POST(request: Request) {
+  const rateLimited = checkGeeRateLimit(request, 'reports', 10);
+  if (rateLimited) return rateLimited;
+
+  const auth = requireGeeRole(request, 'analyst');
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, code: auth.code, error: auth.error }, { status: auth.status });
+  }
+
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
@@ -117,9 +126,11 @@ export async function POST(request: Request) {
                 : null,
             water_gain_pct: comp.water_gain_pct ?? null,
             water_loss_pct: comp.water_loss_pct ?? null,
+            valid_overlap_pct: comp.valid_overlap_pct ?? null,
           },
           findings: [
             `Real Google Earth Engine ${providerCheck.value.toUpperCase()} analysis (${geeChange?.before_scene_count ?? '?'} before scenes, ${geeChange?.after_scene_count ?? '?'} after scenes).`,
+            ...(typeof comp.valid_overlap_pct === 'number' ? [`Cloud-free / valid overlapping AOI coverage: ${comp.valid_overlap_pct}%.`] : []),
             ...(typeof comp.dndvi_mean === 'number' ? [`Mean NDVI shift (B8/B4 or NIR/RED): ${comp.dndvi_mean}; Mean MNDWI shift: ${comp.dmndwi_mean ?? 'N/A'}.`] : []),
             ...(typeof comp.dvv_mean_db === 'number' ? [`Sentinel-1 SAR backscatter delta: dVV=${comp.dvv_mean_db} dB, dVH=${comp.dvh_mean_db ?? 'N/A'} dB.`] : []),
           ],
@@ -136,7 +147,7 @@ export async function POST(request: Request) {
       executiveSummary: hasValidGee
         ? `Authenticated Google Earth Engine (${providerCheck.value.toUpperCase()}) multi-temporal assessment for ${aoiName} across ${beforeCheck.value.start}..${beforeCheck.value.end} vs ${afterCheck.value.start}..${afterCheck.value.end}.`
         : `Google Earth Engine report dossier for ${aoiName}. Quantitative Earth Engine observations are unavailable until GEE credentials are configured.`,
-      recommendations: 'Review exported GeoTIFF/COG layers and derived GeoJSON vectors alongside local field verification before operational action.',
+      recommendations: 'Review exported multi-band GeoTIFF layers and derived GeoJSON vectors alongside local field verification before operational action.',
     },
   };
 

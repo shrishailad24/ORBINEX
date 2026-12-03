@@ -48,3 +48,5 @@ services:
         sync: false
       - key: NEXT_PUBLIC_GOOGLE_MAPS_TILE_API_KEY
         sync: false
+      - key: ORBINEX_AUTH_SECRET
+        sync: false

@@ -13,6 +13,9 @@ export interface DhubriPilotAoiConfig {
   country: string;
   crs: 'EPSG:4326';
   source: string;
+  verified: false;
+  isApproximate: true;
+  boundaryNote: string;
   center: { lat: number; lng: number };
   radiusKm: number;
   bbox: [number, number, number, number];
@@ -68,6 +71,10 @@ export function getDhubriPilotAoi(radiusKm = 10): DhubriPilotAoiConfig {
     country: preset.country,
     crs: 'EPSG:4326',
     source: 'ORBINEX Repository Preset: dhubri-assam (src/lib/satellite/historical-providers.ts)',
+    verified: false,
+    isApproximate: true,
+    boundaryNote:
+      'Approximate 10 km buffer pilot AOI around preset coordinates (lat 26.02, lng 89.98); requires authoritative administrative/border confirmation before official reporting.',
     center: { lat: preset.lat, lng: preset.lng },
     radiusKm: clampedRadiusKm,
     bbox,
