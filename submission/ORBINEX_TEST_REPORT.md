@@ -10,21 +10,21 @@
 | Check | Command | Scope | Outcome |
 |---|---|---|---|
 | **Full Project TypeScript Check** | `npx.cmd tsc --noEmit` | Entire codebase (`tsconfig.json`) | **PASS (`0` errors)** |
-| **ESLint (New & Core Modified Files)** | `npx.cmd eslint src/lib/geointel/operations.ts src/lib/geointel/operations.test.ts src/app/api/geointel/ops/route.ts src/components/geointel/OperationsCenterModal.tsx src/lib/satellite/image-processor.ts` | 5 new/modified files | **PASS (`0` errors, `0` warnings)** |
+| **ESLint (New & Core Modified Files)** | `npx.cmd eslint src/app/api/satellite/report/route.ts src/lib/geointel/operations.ts src/lib/geointel/operations.test.ts src/app/api/geointel/ops/route.ts src/components/geointel/OperationsCenterModal.tsx src/lib/satellite/image-processor.ts` | 6 new/modified files | **PASS (`0` errors, `0` warnings)** |
 | **ESLint (Pre-existing UI Files)** | `npx.cmd eslint src/components/geointel/ProfessionalComparisonViewer.tsx src/components/geointel/SatelliteComparePanel.tsx` | Pre-existing components | **FAIL** (`29` errors, `34` warnings in pre-existing lines such as `@typescript-eslint/no-explicit-any`, `react-hooks/refs`, `react/no-unescaped-entities`; 0 in newly added lines) |
 | **ESLint (Full Repo)** | `npm.cmd run lint` | Unscoped entire repository | **FAIL** (V8 heap OOM scanning unignored `public/vendor/`, `intel/node_modules/`, `runs/`) |
-| **Production Build** | `npm.cmd run build` | Next.js 16.5.0 Turbopack production build | **FAIL (Env)** (`connect EACCES 127.0.0.1` in Turbopack loader worker IPC on Windows host; `npm.cmd run dev` compiles and serves cleanly) |
+| **Isolated Production Build** | `NEXT_DIST_DIR=.next-prod-verify npm.cmd run build` | Next.js 16.5.0 Turbopack standalone | **PASS** (`Compiled successfully in 6.5s`, `0` TS errors, `74/74` static pages, `standalone/server.js` + all 5 `.py` workers emitted; default `.next` hit host `EACCES 127.0.0.1` inside restricted sandbox) |
 
 ---
 
-## 2. Targeted Satellite, Dataset & Phase 9–16 Ops Test Suite
+## 2. Targeted Satellite, Report, Dataset & Phase 9–16 Ops Test Suite
 
 **Command:**
 ```powershell
-npx.cmd vitest run src/lib/geointel/operations.test.ts src/lib/satellite/phase3-ai.test.ts src/lib/satellite/phase4-streaming.test.ts src/lib/satellite/phase5-validation.test.ts src/lib/satellite/phase6-comparison.test.ts src/lib/satellite/phase1-audit.test.ts src/lib/satellite/satellite-integrity.test.ts src/lib/datasets/datasets.test.ts src/app/api/proxy-tiles/route.test.ts
+npx.cmd vitest run src/lib/geointel/operations.test.ts src/lib/satellite/phase3-ai.test.ts src/lib/satellite/phase4-streaming.test.ts src/lib/satellite/phase5-validation.test.ts src/lib/satellite/phase6-comparison.test.ts src/lib/satellite/phase1-audit.test.ts src/lib/satellite/satellite-integrity.test.ts src/lib/satellite/report.test.ts src/app/api/satellite/report/report-call.test.ts src/lib/datasets/datasets.test.ts src/app/api/proxy-tiles/route.test.ts
 ```
 
-**Result:** **PASS — `9/9` test files passed (`56/56` tests passed, `0` failed, `0` skipped, `16.74s`)**
+**Result:** **PASS — `11/11` test files passed (`58/58` tests passed, `0` failed, `0` skipped, `11.92s`)**
 
 - `src/lib/geointel/operations.test.ts` (`5` tests) — RBAC role hierarchy, audit secret redaction, geodesic bbox area, alert rule evaluation, local storage & honest AI-08C blocked registry.
 - `src/lib/satellite/phase1-audit.test.ts` (`6` tests) — AOI quad geometry, STAC parsing, SSRF URL allowlist, presets.
@@ -33,6 +33,8 @@ npx.cmd vitest run src/lib/geointel/operations.test.ts src/lib/satellite/phase3-
 - `src/lib/satellite/phase5-validation.test.ts` (`2` tests) — Continuous learning feedback registry & matrix validation.
 - `src/lib/satellite/phase6-comparison.test.ts` (`13` tests) — Multi-sensor GSD registry, asymmetry disclosures, pan/zoom clamping, divider math.
 - `src/lib/satellite/satellite-integrity.test.ts` (`7` tests) — `processor.py` RGBA nodata alpha masking, temporal gap & phenology, low-overlap/identical-pass guards.
+- `src/lib/satellite/report.test.ts` (`1` test) — `report_generator.py` ReportLab multi-page binary PDF generation.
+- `src/app/api/satellite/report/report-call.test.ts` (`1` test) — `POST /api/satellite/report` API route returning HTTP `200` PDF.
 - `src/lib/datasets/datasets.test.ts` (`11` tests) — Unified 35+ dataset registry, AOI bbox validation, manifest/SHA-256 caching.
 - `src/app/api/proxy-tiles/route.test.ts` (`9` tests) — CARTO domain allowlist & query stripping.
 
@@ -41,7 +43,7 @@ npx.cmd vitest run src/lib/geointel/operations.test.ts src/lib/satellite/phase3-
 ## 3. Full Vitest Suite (`npm.cmd test`)
 
 **Command:** `npm.cmd test` (`vitest run`)  
-**Result:** **`149` test files passed, `2` skipped, `6` failed (`157` files total); `1665` tests passed, `27` skipped, `7` failed (`1699` tests total, `43.35s`)**
+**Result:** **`149` test files passed, `2` skipped, `6` failed (`157` files total); `1665` tests passed, `27` skipped, `7` failed (`1699` tests total, `43.81s`)**
 
 ### Classification of the 6 Failing Files (`7` Tests)
 
@@ -71,7 +73,7 @@ Executed against the running Next.js `16.5.0` dev server (`BypassSandbox: true`)
 | `POST /api/satellite/align` | Real processed BEFORE/AFTER URLs | `200 OK` |
 | `POST /api/satellite/analyse` | Real processed BEFORE/AFTER URLs | `200 OK` |
 | `POST /api/satellite/ai/infer` | Real processed BEFORE/AFTER URLs | `200 OK` |
-| `POST /api/satellite/report` | PDF intelligence dossier generation | `200 OK` (`13,142` bytes PDF) |
+| `POST /api/satellite/report` | Live Dhubri Sentinel-2 dossier generation (`2020-03-10` vs `2024-03-09`) | `200 OK` (`424,612` bytes, `6` pages, `3` embedded images, SHA-256 verified) |
 | `GET /api/geointel/ops` | Operations, alerts, models, storage, audit | `200 OK` |
 | `POST /api/geointel/ops` (`x-orbinex-role: viewer`) | RBAC deny check (`emit_demo_event`) | `403 Forbidden` |
 | `POST /api/geointel/ops` (`x-orbinex-role: analyst`) | RBAC allow check (`emit_demo_event`) | `200 OK` |

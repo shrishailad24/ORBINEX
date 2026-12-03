@@ -59,8 +59,8 @@ npx.cmd tsc --noEmit
 # Unit tests (Vitest)
 npm.cmd test
 
-# Targeted satellite, dataset & Phase 9-16 ops suite
-npx.cmd vitest run src/lib/geointel/operations.test.ts src/lib/satellite/phase3-ai.test.ts src/lib/satellite/phase4-streaming.test.ts src/lib/satellite/phase5-validation.test.ts src/lib/satellite/phase6-comparison.test.ts src/lib/satellite/phase1-audit.test.ts src/lib/satellite/satellite-integrity.test.ts src/lib/datasets/datasets.test.ts src/app/api/proxy-tiles/route.test.ts
+# Targeted satellite, report, dataset & Phase 9-16 ops suite
+npx.cmd vitest run src/lib/geointel/operations.test.ts src/lib/satellite/phase3-ai.test.ts src/lib/satellite/phase4-streaming.test.ts src/lib/satellite/phase5-validation.test.ts src/lib/satellite/phase6-comparison.test.ts src/lib/satellite/phase1-audit.test.ts src/lib/satellite/satellite-integrity.test.ts src/lib/satellite/report.test.ts src/app/api/satellite/report/report-call.test.ts src/lib/datasets/datasets.test.ts src/app/api/proxy-tiles/route.test.ts
 ```
 
 ---

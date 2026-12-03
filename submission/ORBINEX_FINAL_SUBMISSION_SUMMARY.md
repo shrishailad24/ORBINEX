@@ -26,17 +26,20 @@
 ---
 
 ## 3. Summary of Phase Statuses (0–19)
-- **COMPLETE (`6` phases):** Phases `0`, `1`, `2`, `3`, `4`, `6`, `7`, `15` → *(8 phases: `0, 1, 2, 3, 4, 6, 7, 15`)*.
-- **PARTIAL (`11` phases):** Phases `5`, `9`, `10`, `11`, `12`, `13`, `14`, `16`, `17`, `18`, `19` (working local adapters/pipelines/UI with transparent limitations where clusters or fine-tuned weights are absent).
-- **BLOCKED (`1` phase):** Phase `8` (AI-08C checkpoint, dataset archive, Step 5Q/Rev 7.1.0 scripts, and CUDA GPU absent locally).
+- **COMPLETE (`8` phases):** Phases `0`, `1`, `2`, `3`, `4`, `6`, `7`, `15`
+- **PARTIAL (`11` phases):** Phases `5`, `9`, `10`, `11`, `12`, `13`, `14`, `16`, `17`, `18`, `19` (working local adapters/pipelines/UI with transparent limitations where clusters, live Render deploy, or fine-tuned weights are absent)
+- **BLOCKED (`1` phase):** Phase `8` (AI-08C checkpoint, dataset archive, Step 5Q/Rev 7.1.0 scripts, and CUDA GPU absent locally)
+
+*(Status highlights: `LIVE RENDER DEPLOYMENT: NOT COMPLETED` [local isolated Docker/standalone build verified]; `AI-08C TRAINING: BLOCKED`; `GOOGLE EARTH 3D / GEE: ARCHITECTURE AUDIT ONLY`; `DHUBRI PDF ACCURACY: FIXED & VERIFIED`.)*
 
 ---
 
 ## 4. Verification Snapshot
 - `npx.cmd tsc --noEmit`: **PASS (`0` errors)**
-- Targeted Vitest (`9` files): **PASS (`56/56` tests)**
+- Targeted Vitest (`11` files): **PASS (`58/58` tests)**
 - Full Vitest (`157` files): **`149` passed (`1665` tests passed, `27` skipped), `6` failed (`7` tests: 2 sandbox `EACCES`, 1 missing OSCD data, 3 pre-existing), `2` skipped**
-- Live `http://localhost:3000` endpoints (`/`, `/api/health`, `/api/proxy-tiles`, `/api/datasets/catalog`, `/api/satellite/{compare,process,align,analyse,ai/infer,report}`, `/api/geointel/ops`): **All `200 OK` (and `403` verified for RBAC `viewer` deny)**
+- Isolated Production Build (`NEXT_DIST_DIR=.next-prod-verify npm.cmd run build`): **PASS (`6.5s`, `74/74` static pages, standalone + 5 Python workers)**
+- Live `http://localhost:3000` endpoints (`/`, `/api/health`, `/api/proxy-tiles`, `/api/datasets/catalog`, `/api/satellite/{compare,process,align,analyse,ai/infer,report}`, `/api/geointel/ops`): **All `200 OK` (plus `403` verified for RBAC `viewer` deny and `424,612` B verified Dhubri PDF)**
 
 ---
 
@@ -50,3 +53,12 @@
 7. `ORBINEX_DEMO_PRESENTATION_SCRIPT.md`
 8. `ORBINEX_API_DOCUMENTATION.md`
 9. `ORBINEX_FINAL_SUBMISSION_SUMMARY.md`
+10. `ORBINEX_RENDER_DEPLOYMENT_GUIDE.md`
+11. `ORBINEX_PRODUCTION_ENVIRONMENT.md`
+12. `ORBINEX_LIVE_DEPLOYMENT_TEST_REPORT.md`
+13. `ORBINEX_DHUBRI_REPORT_ACCURACY_AUDIT.md`
+14. `ORBINEX_GOOGLE_EARTH_GEE_ARCHITECTURE_AUDIT.md`
+15. `ORBINEX_REPORT_ACCURACY_AUDIT.md`
+16. `ORBINEX_FINAL_VERIFIED_STATUS.md`
+17. `ORBINEX_FINAL_SUBMISSION_CHECKLIST.md`
+18. `ORBINEX-Intelligence-Report-Dhubri_Riverine_Border-VERIFIED.pdf`

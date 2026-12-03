@@ -32,7 +32,7 @@ flowchart TD
     subgraph Workers["Python 3.11 Geospatial & AI Workers (Local CPU)"]
         Proc["processor.py (AOI Crop, 2-98% Stretch, RGBA Nodata Mask)"]
         Align["aligner.py (FFT Phase Correlation, UTM/WGS84, Tie-Point RMSE)"]
-        Anal["analyzer.py (Pixel/NDVI Proxy Delta & Heatmap PNG)"]
+        Anal["analyzer.py (Visible RGB VGRR/VGBR/Bri Proxy Delta & Heatmap PNG)"]
         Spec["specialist_ai.py (Spectral Forest/Building/Water/Land Proxies)"]
         PDF["report_generator.py (ReportLab Multi-Page PDF Dossier)"]
     end

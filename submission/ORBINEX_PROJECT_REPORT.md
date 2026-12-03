@@ -25,9 +25,9 @@ Manual inspection of multi-temporal satellite imagery across large areas of inte
 - **Python Geospatial Workers (`src/lib/satellite/*.py`):**
   - `processor.py` — AOI cropping, 2%–98% percentile stretch, RGBA alpha nodata masking.
   - `aligner.py` — FFT phase cross-correlation, UTM/WGS84 reprojection, tie-point RMSE scoring.
-  - `analyzer.py` — Pixel/NDVI temporal differencing and change heatmap generation.
+  - `analyzer.py` — Visible-band RGB proxy change detection (`VGRR`, `VGBR`, Brightness), pixel accounting, gross-vs-net reconciliation, and change heatmap generation.
   - `specialist_ai.py` — Multi-specialist spectral proxy suite and GeoJSON change vectors.
-  - `report_generator.py` — Multi-page ReportLab PDF dossier generator.
+  - `report_generator.py` — Multi-page ReportLab PDF dossier generator with full 64-hex SHA-256 digest and embedded imagery.
 - **Operations, Alerts, Analytics & Governance (`src/lib/geointel/operations.ts`, `/api/geointel/ops`, `OperationsCenterModal.tsx`):**
   - Local filesystem storage summary & SHA-256 manifest inspection (Phase 9 adapter).
   - In-memory `PlanetaryEventBus` + SSE stream `/api/satellite/stream` (Phase 10 adapter).
@@ -44,9 +44,9 @@ Manual inspection of multi-temporal satellite imagery across large areas of inte
 ---
 
 ## 5. Results & Honest Status Summary
-- All core interactive workflows—basemap loading (`/api/proxy-tiles`), STAC comparison (`/api/satellite/compare`), raster cropping (`/api/satellite/process` at `99.84%` valid pixels on Dhubri), co-registration (`/api/satellite/align`), change detection (`/api/satellite/analyse`), specialist AI (`/api/satellite/ai/infer`), operations/alerts/RBAC (`/api/geointel/ops`), and PDF export (`/api/satellite/report`)—were executed live against `http://localhost:3000` and verified `200 OK`.
-- Full-project TypeScript check (`npx.cmd tsc --noEmit`) passed with `0` errors, and `9/9` targeted satellite/dataset/ops test files (`56/56` tests) passed.
-- AI-08C foundation model training (`Prithvi-EO-2.0-300M`), distributed HDFS/Kafka/Spark/MongoDB/PostGIS clusters, and live Docker deployment remain **BLOCKED / NOT PROVISIONED** locally and are represented honestly via documented adapters.
+- All core interactive workflows—basemap loading (`/api/proxy-tiles`), STAC comparison (`/api/satellite/compare`), raster cropping (`/api/satellite/process`), co-registration (`/api/satellite/align`), visible-proxy change detection (`/api/satellite/analyse`), specialist AI (`/api/satellite/ai/infer`), operations/alerts/RBAC (`/api/geointel/ops`), and PDF export (`/api/satellite/report` — `424,612` B verified Dhubri 6-page PDF)—were executed live against `http://localhost:3000` and verified `200 OK`.
+- Full-project TypeScript check (`npx.cmd tsc --noEmit`) passed with `0` errors; `11/11` targeted satellite/report/dataset/ops test files (`58/58` tests) passed; isolated production standalone build (`NEXT_DIST_DIR=.next-prod-verify npm.cmd run build`) passed (`6.5s`, `74/74` static pages).
+- AI-08C foundation model training (`Prithvi-EO-2.0-300M`), distributed HDFS/Kafka/Spark/MongoDB/PostGIS clusters, Google 3D Tiles / GEE integration, and **live Render deployment (`NOT COMPLETED`)** remain **BLOCKED / NOT IMPLEMENTED / PENDING DEPLOY** and are documented honestly.
 
 ---
 

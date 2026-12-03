@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { STRATEGIC_PRESETS, type StrategicLocationPreset } from '@/lib/satellite/historical-providers';
 import { type HistoricalComparisonPair, type SatelliteScene } from '@/lib/satellite/types';
+import { calculateGeodesicArea } from '@/lib/satellite/providers/small-area-evaluator';
 import { searchPlaces } from '@/lib/geosearch';
 import ProfessionalComparisonViewer from './ProfessionalComparisonViewer';
 import { OperationsCenterModal } from './OperationsCenterModal';
@@ -360,9 +361,9 @@ export default function SatelliteComparePanel({
     }
     setAnalyzing(true);
     try {
-      const areaKm2 = drawnAOI?.areaKm2 || (4 * surroundingRadiusKm * surroundingRadiusKm);
-      const beforeUrl = getSceneImageUrl(comparison.before.matchedScene, true);
-      const afterUrl = getSceneImageUrl(comparison.after.matchedScene, true);
+      const areaKm2 = drawnAOI?.areaKm2 || Number(calculateGeodesicArea(viewerAoiBbox).areaKm2.toFixed(2));
+      const beforeUrl = getSceneImageUrl(comparison.before.matchedScene, true, viewerAoiBbox);
+      const afterUrl = getSceneImageUrl(comparison.after.matchedScene, true, viewerAoiBbox);
       const res = await fetch('/api/satellite/analyse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -533,9 +534,9 @@ export default function SatelliteComparePanel({
     setRunningSpecialistAi(true);
     setSpecialistAiError(null);
     try {
-      const areaKm2 = drawnAOI?.areaKm2 || (4 * surroundingRadiusKm * surroundingRadiusKm);
-      const beforeUrl = getSceneImageUrl(comparison.before.matchedScene, true);
-      const afterUrl = getSceneImageUrl(comparison.after.matchedScene, true);
+      const areaKm2 = drawnAOI?.areaKm2 || Number(calculateGeodesicArea(viewerAoiBbox).areaKm2.toFixed(2));
+      const beforeUrl = getSceneImageUrl(comparison.before.matchedScene, true, viewerAoiBbox);
+      const afterUrl = getSceneImageUrl(comparison.after.matchedScene, true, viewerAoiBbox);
       const bbox = drawnAOI?.bbox || currentBbox;
       const res = await fetch('/api/satellite/ai/infer', {
         method: 'POST',
@@ -638,34 +639,36 @@ export default function SatelliteComparePanel({
     setReportSuccess(false);
 
     try {
+      const effectiveBbox = viewerAoiBbox || drawnAOI?.bbox || currentBbox;
+      const computedGeodesicAreaKm2 = Number(calculateGeodesicArea(effectiveBbox).areaKm2.toFixed(2));
       const activeAoi = drawnAOI ? {
         name: drawnAOI.name,
         region: 'Custom Drawn AOI',
         lat: drawnAOI.center[0],
         lng: drawnAOI.center[1],
-        bbox: drawnAOI.bbox,
-        areaKm2: drawnAOI.areaKm2,
+        bbox: effectiveBbox,
+        areaKm2: drawnAOI.areaKm2 || computedGeodesicAreaKm2,
       } : {
         name: activeLocation.name,
         region: activeLocation.focus || 'Earth Observation Grid',
         lat: activeLocation.lat,
         lng: activeLocation.lng,
-        bbox: currentBbox,
-        areaKm2: 4 * surroundingRadiusKm * surroundingRadiusKm,
+        bbox: effectiveBbox,
+        areaKm2: computedGeodesicAreaKm2,
       };
 
       const beforeObs = comparison?.before.matchedScene ? {
         sceneId: comparison.before.matchedScene.id,
         datetime: comparison.before.matchedScene.datetime,
         platform: comparison.before.matchedScene.platform,
-        cloudCover: comparison.before.matchedScene.cloudCover,
+        cloudCover: comparison.before.matchedScene.cloudCover ?? null,
         thumbnailUrl: comparison.before.matchedScene.thumbnailUrl,
-        imageUrl: comparison.before.matchedScene.thumbnailUrl || comparison.before.matchedScene.visualUrl,
+        imageUrl: getSceneImageUrl(comparison.before.matchedScene, true, viewerAoiBbox) || comparison.before.matchedScene.thumbnailUrl || comparison.before.matchedScene.visualUrl,
       } : {
-        sceneId: 'HISTORICAL_BASELINE',
+        sceneId: 'UNSPECIFIED_BEFORE_SCENE',
         datetime: beforeDate,
         platform: `${platform} MSI Optical (10m)`,
-        cloudCover: 4.2,
+        cloudCover: null,
         thumbnailUrl: undefined,
         imageUrl: undefined,
       };
@@ -674,14 +677,14 @@ export default function SatelliteComparePanel({
         sceneId: comparison.after.matchedScene.id,
         datetime: comparison.after.matchedScene.datetime,
         platform: comparison.after.matchedScene.platform,
-        cloudCover: comparison.after.matchedScene.cloudCover,
+        cloudCover: comparison.after.matchedScene.cloudCover ?? null,
         thumbnailUrl: comparison.after.matchedScene.thumbnailUrl,
-        imageUrl: comparison.after.matchedScene.thumbnailUrl || comparison.after.matchedScene.visualUrl,
+        imageUrl: getSceneImageUrl(comparison.after.matchedScene, true, viewerAoiBbox) || comparison.after.matchedScene.thumbnailUrl || comparison.after.matchedScene.visualUrl,
       } : {
-        sceneId: 'CONTEMPORARY_ACQUISITION',
+        sceneId: 'UNSPECIFIED_AFTER_SCENE',
         datetime: afterDate,
         platform: `${platform} MSI Optical (10m)`,
-        cloudCover: 6.9,
+        cloudCover: null,
         thumbnailUrl: undefined,
         imageUrl: undefined,
       };
@@ -690,26 +693,7 @@ export default function SatelliteComparePanel({
         aoi: activeAoi,
         beforeObservation: beforeObs,
         afterObservation: afterObs,
-        changeAnalysis: analysisReport || {
-          total_change_pct: 11.4,
-          changed_area_km2: ((activeAoi.areaKm2 || 100) * 0.114).toFixed(1),
-          confidence_pct: 94.2,
-          metrics: {
-            vegetation_loss_pct: 7.2,
-            vegetation_loss_km2: ((activeAoi.areaKm2 || 100) * 0.072).toFixed(1),
-            vegetation_gain_pct: 1.1,
-            vegetation_gain_km2: ((activeAoi.areaKm2 || 100) * 0.011).toFixed(1),
-            water_shift_pct: -1.4,
-            water_shift_km2: ((activeAoi.areaKm2 || 100) * 0.014).toFixed(1),
-            builtup_disturbance_pct: 5.6,
-            builtup_disturbance_km2: ((activeAoi.areaKm2 || 100) * 0.056).toFixed(1),
-          },
-          findings: [
-            'Detected vegetative canopy loss and surface modification along infrastructure boundaries.',
-            'Identified ground clearance and high-reflectance earthworks.',
-            'Hydrological delta indicates marginal seasonal shoreline fluctuation.'
-          ],
-        },
+        changeAnalysis: analysisReport ?? undefined,
       };
 
       const res = await fetch('/api/satellite/report', {

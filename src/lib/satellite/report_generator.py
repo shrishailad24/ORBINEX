@@ -8,6 +8,7 @@ change detection statistics, spatial delta heatmaps, and AI findings.
 import os
 import sys
 import json
+import hashlib
 import argparse
 import urllib.request
 import datetime
@@ -147,10 +148,12 @@ def resolve_image(path_or_url, temp_dir):
             print(f"[resolve_image] base64 decode error: {e}", file=sys.stderr)
             return None
 
+    target_url = None
+
     # 1. Direct Cache Resolution for /api/satellite/process to bypass HTTP loopback
     if isinstance(path_or_url, str) and "/api/satellite/process" in path_or_url:
         try:
-            import urllib.parse, hashlib, json
+            import urllib.parse
             parsed = urllib.parse.urlparse(path_or_url)
             qs = urllib.parse.parse_qs(parsed.query)
             
@@ -184,14 +187,26 @@ def resolve_image(path_or_url, temp_dir):
                 target_url = raw_url
         except Exception as e:
             print(f"[resolve_image] cache resolution note: {e}", file=sys.stderr)
+    elif isinstance(path_or_url, str) and "/api/satellite/asset" in path_or_url:
+        try:
+            import urllib.parse
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(path_or_url).query)
+            raw_url = qs.get('url', [''])[0]
+            if raw_url and (raw_url.startswith("http://") or raw_url.startswith("https://")):
+                target_url = raw_url
+        except Exception as e:
+            print(f"[resolve_image] asset url parse note: {e}", file=sys.stderr)
 
-    # Resolve local dev server relative paths
-    target_url = path_or_url
+    # Fallback to original path_or_url when not resolved via cache/raw_url
+    if target_url is None:
+        target_url = path_or_url
     if isinstance(target_url, str) and target_url.startswith("/"):
-        target_url = f"http://127.0.0.1:3000{target_url}"
+        port = os.environ.get("PORT", "3000")
+        target_url = f"http://127.0.0.1:{port}{target_url}"
 
     if isinstance(target_url, str) and (target_url.startswith("http://") or target_url.startswith("https://")):
-        fname = f"img_{abs(hash(target_url))}.png"
+        url_digest = hashlib.sha256(target_url.encode("utf-8")).hexdigest()[:24]
+        fname = f"img_{url_digest}.png"
         dest = os.path.join(temp_dir, fname)
         if not os.path.exists(dest) or os.path.getsize(dest) == 0:
             try:
@@ -205,7 +220,8 @@ def resolve_image(path_or_url, temp_dir):
         optimize_image_for_pdf(dest)
         return dest
     elif isinstance(path_or_url, str) and os.path.exists(path_or_url):
-        fname = f"local_{abs(hash(path_or_url))}.png"
+        path_digest = hashlib.sha256(path_or_url.encode("utf-8")).hexdigest()[:24]
+        fname = f"local_{path_digest}.png"
         dest = os.path.join(temp_dir, fname)
         if not os.path.exists(dest) or os.path.getsize(dest) == 0:
             try:
@@ -365,15 +381,31 @@ def build_pdf_report(config, output_pdf_path):
     if aoi.get('country') and aoi.get('country') != 'N/A':
         region_str += f", {aoi.get('country')}"
 
+    prov = config.get('provenance', {})
+    metrics_available = bool(
+        chg.get('metrics_available', chg.get('total_change_pct') is not None and isinstance(chg.get('metrics'), dict))
+    )
+    m = chg.get('metrics') if isinstance(chg.get('metrics'), dict) else {}
+    px_acct = chg.get('pixel_accounting') if isinstance(chg.get('pixel_accounting'), dict) else {}
+    gvn = chg.get('gross_vs_net') if isinstance(chg.get('gross_vs_net'), dict) else {}
+
+    b_plat = b_obs.get('platform') or 'Unspecified Optical Sensor'
+    a_plat = a_obs.get('platform') or 'Unspecified Optical Sensor'
+    delta_str = (
+        f"<b><font color='#F59E0B'>{chg.get('total_change_pct'):.2f}%</font> of valid pixels (~{chg.get('changed_area_km2', 0.0):.2f} km²)</b>"
+        if metrics_available and chg.get('total_change_pct') is not None
+        else "<b>Unavailable (Automated raster differencing not executed)</b>"
+    )
+
     meta_table_data = [
         [Paragraph("TARGET AREA OF INTEREST (AOI)", style_meta_k), Paragraph(f"<b>{aoi.get('name', 'Unnamed AOI')}</b>", style_meta_v)],
         [Paragraph("GEOGRAPHICAL REGION", style_meta_k), Paragraph(region_str, style_meta_v)],
         [Paragraph("CENTER COORDINATES", style_meta_k), Paragraph(center_coords_str, style_meta_v)],
         [Paragraph("BOUNDING BOX (EPSG:4326)", style_meta_k), Paragraph(bbox_str, style_meta_v)],
-        [Paragraph("MONITORED SURFACE FOOTPRINT", style_meta_k), Paragraph(f"<b>~{aoi.get('area_km2', 100):.1f} km²</b>", style_meta_v)],
-        [Paragraph("HISTORICAL EPOCH (BEFORE)", style_meta_k), Paragraph(f"{b_obs.get('datetime', 'N/A')[:10]} (Sentinel-2 L2A)", style_meta_v)],
-        [Paragraph("CONTEMPORARY EPOCH (AFTER)", style_meta_k), Paragraph(f"{a_obs.get('datetime', 'N/A')[:10]} (Sentinel-2 L2A)", style_meta_v)],
-        [Paragraph("TOTAL DETECTED SURFACE DELTA", style_meta_k), Paragraph(f"<b><font color='#F59E0B'>{chg.get('total_change_pct', 0.0)}%</font> of AOI (~{chg.get('changed_area_km2', 0.0)} km²)</b>", style_meta_v)],
+        [Paragraph("MONITORED SURFACE FOOTPRINT", style_meta_k), Paragraph(f"<b>~{aoi.get('area_km2', 100):.2f} km²</b>", style_meta_v)],
+        [Paragraph("HISTORICAL EPOCH (BEFORE)", style_meta_k), Paragraph(f"{str(b_obs.get('datetime', 'N/A'))[:10]} ({b_plat})", style_meta_v)],
+        [Paragraph("CONTEMPORARY EPOCH (AFTER)", style_meta_k), Paragraph(f"{str(a_obs.get('datetime', 'N/A'))[:10]} ({a_plat})", style_meta_v)],
+        [Paragraph("TOTAL DETECTED SURFACE DELTA", style_meta_k), Paragraph(delta_str, style_meta_v)],
         [Paragraph("REPORT GENERATION TIMESTAMP", style_meta_k), Paragraph(now_str, style_meta_v)],
     ]
     t_meta = Table(meta_table_data, colWidths=[2.3 * inch, 5.1 * inch])
@@ -390,11 +422,18 @@ def build_pdf_report(config, output_pdf_path):
     story.append(Spacer(1, 14))
 
     # Executive Summary Card
-    exec_summary_text = ai.get('summary') or chg.get('summary') or (
-        f"Multi-temporal satellite observation analysis between {b_obs.get('datetime', '2020')[:10]} and "
-        f"{a_obs.get('datetime', '2024')[:10]} demonstrates {chg.get('total_change_pct', 0.0)}% surface variance "
-        f"across the {aoi.get('area_km2', 100):.1f} km² monitored area."
-    )
+    if metrics_available and chg.get('total_change_pct') is not None:
+        default_exec = (
+            f"Multi-temporal visible-band comparison between {str(b_obs.get('datetime', 'N/A'))[:10]} and "
+            f"{str(a_obs.get('datetime', 'N/A'))[:10]} measured {chg.get('total_change_pct'):.2f}% union pixel change "
+            f"(~{chg.get('changed_area_km2', 0.0):.2f} km²) across the ~{aoi.get('area_km2', 100):.2f} km² monitored AOI."
+        )
+    else:
+        default_exec = (
+            f"Satellite observation dossier compiled for {aoi.get('name', 'the monitored AOI')}. "
+            f"Automated pixel-differencing metrics were unavailable or not supplied for this export."
+        )
+    exec_summary_text = ai.get('executive_summary') or ai.get('summary') or chg.get('summary') or default_exec
     exec_card = [
         [Paragraph("<b>EXECUTIVE FINDINGS SUMMARY</b>", ParagraphStyle('CardHead', parent=style_meta_k, textColor=CYAN_DARK))],
         [Paragraph(f"{exec_summary_text}", style_callout)]
@@ -412,19 +451,33 @@ def build_pdf_report(config, output_pdf_path):
     story.append(Spacer(1, 14))
 
     # Core Metric Highlights
-    m = chg.get('metrics', {})
+    conf_val = chg.get('confidence_pct')
+    conf_display = f"{conf_val}%" if conf_val is not None else "N/A"
+    if metrics_available:
+        veg_loss_val = m.get('vegetation_loss_pct')
+        veg_gain_val = m.get('vegetation_gain_pct')
+        wat_val = m.get('water_shift_pct')
+        bri_val = m.get('builtup_disturbance_pct')
+        veg_card = f"<font size=11><b>-{veg_loss_val if veg_loss_val is not None else 0:.2f}% / +{veg_gain_val if veg_gain_val is not None else 0:.2f}%</b></font><br/>Loss / Gain (VGRR)"
+        wat_card = f"<font size=11><b>{wat_val if wat_val is not None else 0:+.2f}%</b></font><br/>Net Water Proxy (VGBR)"
+        bri_card = f"<font size=11><b>+{bri_val if bri_val is not None else 0:.2f}%</b></font><br/>Brightness / Bare Shift"
+    else:
+        veg_card = "<font size=11><b>N/A</b></font><br/>Not Computed"
+        wat_card = "<font size=11><b>N/A</b></font><br/>Not Computed"
+        bri_card = "<font size=11><b>N/A</b></font><br/>Not Computed"
+
     metrics_summary_data = [
         [
-            Paragraph("<b>VEGETATION SHIFT</b>", style_meta_k),
-            Paragraph("<b>WATER DYNAMICS</b>", style_meta_k),
-            Paragraph("<b>BUILT-UP EXPANSION</b>", style_meta_k),
-            Paragraph("<b>ANALYTICAL CONFIDENCE</b>", style_meta_k),
+            Paragraph("<b>VEGETATION PROXY (VGRR)</b>", style_meta_k),
+            Paragraph("<b>WATER PROXY (VGBR)</b>", style_meta_k),
+            Paragraph("<b>BRIGHTNESS / BARE SHIFT</b>", style_meta_k),
+            Paragraph("<b>HEURISTIC QUALITY SCORE</b>", style_meta_k),
         ],
         [
-            Paragraph(f"<font size=12><b>{m.get('vegetation_gain_pct', 0)}%</b></font><br/>Greening/Gain", style_meta_v),
-            Paragraph(f"<font size=12><b>{m.get('water_shift_pct', 0)}%</b></font><br/>Hydrological Delta", style_meta_v),
-            Paragraph(f"<font size=12><b>+{m.get('builtup_disturbance_pct', 0)}%</b></font><br/>Ground Sprawl", style_meta_v),
-            Paragraph(f"<font size=12 color='#008899'><b>{chg.get('confidence_pct', 92)}%</b></font><br/>Level-2A Verified", style_meta_v),
+            Paragraph(veg_card, style_meta_v),
+            Paragraph(wat_card, style_meta_v),
+            Paragraph(bri_card, style_meta_v),
+            Paragraph(f"<font size=11 color='#008899'><b>{conf_display}</b></font><br/>Coverage/Phenology Heuristic", style_meta_v),
         ]
     ]
     t_metrics = Table(metrics_summary_data, colWidths=[1.85 * inch, 1.85 * inch, 1.85 * inch, 1.85 * inch])
@@ -454,11 +507,12 @@ def build_pdf_report(config, output_pdf_path):
     story.append(create_safe_image(before_local_img, width=6.8 * inch, height=4.2 * inch, hAlign='CENTER'))
 
     story.append(Spacer(1, 10))
+    b_cloud = f"{b_obs.get('cloud_cover')}%" if b_obs.get('cloud_cover') is not None else "Not supplied"
     b_meta_data = [
         [Paragraph("Scene Identifier", style_meta_k), Paragraph(b_obs.get('scene_id', 'N/A'), style_meta_v)],
         [Paragraph("Acquisition Datetime", style_meta_k), Paragraph(b_obs.get('datetime', 'N/A'), style_meta_v)],
-        [Paragraph("Satellite / Sensor Modality", style_meta_k), Paragraph(b_obs.get('platform', 'Sentinel-2A MSI Optical (10m)'), style_meta_v)],
-        [Paragraph("Cloud Cover Percentage", style_meta_k), Paragraph(f"{b_obs.get('cloud_cover', 0)}%", style_meta_v)],
+        [Paragraph("Satellite / Sensor Modality", style_meta_k), Paragraph(b_plat, style_meta_v)],
+        [Paragraph("Cloud Cover Percentage", style_meta_k), Paragraph(b_cloud, style_meta_v)],
         [Paragraph("Data Provider & License", style_meta_k), Paragraph("ESA Copernicus / Element84 Earth Search (Open Access)", style_meta_v)],
     ]
     t_b_meta = Table(b_meta_data, colWidths=[2.2 * inch, 5.2 * inch])
@@ -486,11 +540,12 @@ def build_pdf_report(config, output_pdf_path):
     story.append(create_safe_image(after_local_img, width=6.8 * inch, height=4.2 * inch, hAlign='CENTER'))
 
     story.append(Spacer(1, 10))
+    a_cloud = f"{a_obs.get('cloud_cover')}%" if a_obs.get('cloud_cover') is not None else "Not supplied"
     a_meta_data = [
         [Paragraph("Scene Identifier", style_meta_k), Paragraph(a_obs.get('scene_id', 'N/A'), style_meta_v)],
         [Paragraph("Acquisition Datetime", style_meta_k), Paragraph(a_obs.get('datetime', 'N/A'), style_meta_v)],
-        [Paragraph("Satellite / Sensor Modality", style_meta_k), Paragraph(a_obs.get('platform', 'Sentinel-2A MSI Optical (10m)'), style_meta_v)],
-        [Paragraph("Cloud Cover Percentage", style_meta_k), Paragraph(f"{a_obs.get('cloud_cover', 0)}%", style_meta_v)],
+        [Paragraph("Satellite / Sensor Modality", style_meta_k), Paragraph(a_plat, style_meta_v)],
+        [Paragraph("Cloud Cover Percentage", style_meta_k), Paragraph(a_cloud, style_meta_v)],
         [Paragraph("Data Provider & License", style_meta_k), Paragraph("ESA Copernicus / Element84 Earth Search (Open Access)", style_meta_v)],
     ]
     t_a_meta = Table(a_meta_data, colWidths=[2.2 * inch, 5.2 * inch])
@@ -547,10 +602,10 @@ def build_pdf_report(config, output_pdf_path):
         # Legend Table
         legend_data = [
             [
-                Paragraph("<font color='#EF4444'>■</font> <b>Vegetation Loss / Clearing</b>", style_body),
-                Paragraph("<font color='#10B981'>■</font> <b>Vegetative Growth / Regrowth</b>", style_body),
-                Paragraph("<font color='#06B6D4'>■</font> <b>Water Surface Shift</b>", style_body),
-                Paragraph("<font color='#F59E0B'>■</font> <b>Surface Disturbance / Sprawl</b>", style_body),
+                Paragraph("<font color='#EF4444'>■</font> <b>VGRR Decrease (Browning/Clearing)</b>", style_body),
+                Paragraph("<font color='#10B981'>■</font> <b>VGRR Increase (Regrowth)</b>", style_body),
+                Paragraph("<font color='#06B6D4'>■</font> <b>VGBR Surface Water Shift</b>", style_body),
+                Paragraph("<font color='#F59E0B'>■</font> <b>High Brightness / Bare Shift</b>", style_body),
             ]
         ]
         t_leg = Table(legend_data, colWidths=[1.85 * inch, 1.85 * inch, 1.85 * inch, 1.85 * inch])
@@ -570,70 +625,125 @@ def build_pdf_report(config, output_pdf_path):
     # ═════════════════════════════════════════════════════════════
     story.append(Paragraph("DETAILED CHANGE DETECTION STATISTICS", style_heading))
     story.append(Paragraph(
-        "Quantitative measurements computed through automated normalized differential spectral analysis across both epochs. "
-        "Distinguishes physical reflectance variations from algorithmic confidence scores.",
+        "Quantitative pixel measurements computed from visible-band multi-temporal compositing across valid overlapping pixels. "
+        "Percentages are normalized against valid non-nodata overlap pixels rather than raw bounding canvas dimensions.",
         style_body
     ))
 
-    tot_area = aoi.get('area_km2', 100)
-    stats_data = [
-        [
-            Paragraph("<b>MONITORED CATEGORY</b>", style_meta_k),
-            Paragraph("<b>CHANGE (% OF AOI)</b>", style_meta_k),
-            Paragraph("<b>ESTIMATED AREA (KM²)</b>", style_meta_k),
-            Paragraph("<b>EVALUATION & STATUS</b>", style_meta_k),
-        ],
-        [
-            Paragraph("<b>Vegetation Loss / Tree Clearing</b>", style_body),
-            Paragraph(f"{m.get('vegetation_loss_pct', 0.0):.2f}%", style_body),
-            Paragraph(f"{m.get('vegetation_loss_km2', 0.0):.2f} km²", style_body),
-            Paragraph("<font color='#10B981'>No critical deforestation threshold reached</font>" if m.get('vegetation_loss_pct', 0) < 1 else "<font color='#EF4444'>Vegetation clearing detected</font>", style_body),
-        ],
-        [
-            Paragraph("<b>Vegetation Regrowth / Greening</b>", style_body),
-            Paragraph(f"+{m.get('vegetation_gain_pct', 0.0):.2f}%", style_body),
-            Paragraph(f"{m.get('vegetation_gain_km2', 0.0):.2f} km²", style_body),
-            Paragraph("Agricultural or seasonal canopy vigor", style_body),
-        ],
-        [
-            Paragraph("<b>Water Surface Dynamics / Moisture</b>", style_body),
-            Paragraph(f"{m.get('water_shift_pct', 0.0):+.2f}%", style_body),
-            Paragraph(f"{m.get('water_shift_km2', 0.0):.2f} km²", style_body),
-            Paragraph("Hydrological recession / seasonal reservoir shift" if m.get('water_shift_pct', 0) < 0 else "Water retention / surface expansion", style_body),
-        ],
-        [
-            Paragraph("<b>Surface Disturbance / Built-Up</b>", style_body),
-            Paragraph(f"+{m.get('builtup_disturbance_pct', 0.0):.2f}%", style_body),
-            Paragraph(f"{m.get('builtup_disturbance_km2', 0.0):.2f} km²", style_body),
-            Paragraph("<font color='#F59E0B'><b>Dominant driver of structural change</b></font>" if m.get('builtup_disturbance_pct', 0) > 1 else "Stable ground envelope", style_body),
-        ],
-        [
-            Paragraph("<b>TOTAL DETECTED SURFACE DELTA</b>", style_meta_k),
-            Paragraph(f"<b>{chg.get('total_change_pct', 0.0):.2f}%</b>", style_meta_k),
-            Paragraph(f"<b>{chg.get('changed_area_km2', 0.0):.2f} km²</b>", style_meta_k),
-            Paragraph(f"<b>Confidence: {chg.get('confidence_pct', 92)}%</b>", style_meta_k),
-        ],
-    ]
-    t_stats = Table(stats_data, colWidths=[2.2 * inch, 1.4 * inch, 1.5 * inch, 2.3 * inch])
+    def fmt_pct(v, signed=False):
+        if v is None:
+            return "N/A"
+        return f"{v:+.2f}%" if signed else f"{v:.2f}%"
+
+    def fmt_km2(v, signed=False):
+        if v is None:
+            return "N/A"
+        return f"{v:+.2f} km²" if signed else f"{v:.2f} km²"
+
+    def fmt_px(cat_key):
+        cats = px_acct.get('categories') if isinstance(px_acct.get('categories'), dict) else {}
+        c = cats.get(cat_key)
+        if isinstance(c, dict) and c.get('pixel_count') is not None:
+            return f"{int(c['pixel_count']):,} px"
+        return "—"
+
+    if metrics_available:
+        wat_gain_line = f" (+{m['water_gain_pct']:.2f}% gain / -{m['water_loss_pct']:.2f}% loss)" if (m.get('water_gain_pct') is not None and m.get('water_loss_pct') is not None) else ""
+        wat_note = ("Net hydrological retreat" if (m.get('water_shift_pct') or 0) < 0 else "Net surface water expansion") + wat_gain_line
+        stats_data = [
+            [
+                Paragraph("<b>MONITORED CATEGORY</b>", style_meta_k),
+                Paragraph("<b>VALID PIXELS</b>", style_meta_k),
+                Paragraph("<b>CHANGE (% VALID)</b>", style_meta_k),
+                Paragraph("<b>AREA (KM²)</b>", style_meta_k),
+                Paragraph("<b>EVALUATION & THRESHOLD</b>", style_meta_k),
+            ],
+            [
+                Paragraph("<b>Vegetation Proxy Decrease (VGRR)</b>", style_body),
+                Paragraph(fmt_px('vegetation_loss'), style_body),
+                Paragraph(fmt_pct(m.get('vegetation_loss_pct')), style_body),
+                Paragraph(fmt_km2(m.get('vegetation_loss_km2')), style_body),
+                Paragraph("<font color='#10B981'>Below 1% threshold</font>" if (m.get('vegetation_loss_pct') or 0) < 1 else "<font color='#EF4444'>Canopy browning / clearing shift</font>", style_body),
+            ],
+            [
+                Paragraph("<b>Vegetation Proxy Increase (VGRR)</b>", style_body),
+                Paragraph(fmt_px('vegetation_gain'), style_body),
+                Paragraph(fmt_pct(m.get('vegetation_gain_pct'), signed=True), style_body),
+                Paragraph(fmt_km2(m.get('vegetation_gain_km2')), style_body),
+                Paragraph("Greening / seasonal vegetation flush (d_VGRR > 0.07)", style_body),
+            ],
+            [
+                Paragraph("<b>Water / Moisture Net Shift (VGBR)</b>", style_body),
+                Paragraph(f"+{fmt_px('water_gain')} / -{fmt_px('water_loss')}" if px_acct.get('categories') else "—", style_body),
+                Paragraph(fmt_pct(m.get('water_shift_pct'), signed=True), style_body),
+                Paragraph(fmt_km2(m.get('water_shift_km2'), signed=True), style_body),
+                Paragraph(wat_note, style_body),
+            ],
+            [
+                Paragraph("<b>Brightness / Bare-Surface Shift</b>", style_body),
+                Paragraph(fmt_px('brightness_disturbance'), style_body),
+                Paragraph(fmt_pct(m.get('builtup_disturbance_pct'), signed=True), style_body),
+                Paragraph(fmt_km2(m.get('builtup_disturbance_km2')), style_body),
+                Paragraph("<font color='#F59E0B'><b>High-reflectance shift (sandbar, bare soil, or built-up)</b></font>" if (m.get('builtup_disturbance_pct') or 0) > 1 else "Stable reflectance envelope", style_body),
+            ],
+            [
+                Paragraph("<b>UNION CHANGED FOOTPRINT</b>", style_meta_k),
+                Paragraph(f"<b>{px_acct.get('union_changed_pixels', 0):,} px</b>" if px_acct.get('union_changed_pixels') is not None else "—", style_meta_k),
+                Paragraph(f"<b>{fmt_pct(chg.get('total_change_pct'))}</b>", style_meta_k),
+                Paragraph(f"<b>{fmt_km2(chg.get('changed_area_km2'))}</b>", style_meta_k),
+                Paragraph(f"<b>Heuristic Score: {conf_display}</b>", style_meta_k),
+            ],
+        ]
+        t_stats = Table(stats_data, colWidths=[1.95 * inch, 1.05 * inch, 1.0 * inch, 0.95 * inch, 2.45 * inch])
+    else:
+        stats_data = [
+            [
+                Paragraph("<b>STATUS</b>", style_meta_k),
+                Paragraph("<b>DETAIL</b>", style_meta_k),
+            ],
+            [
+                Paragraph("<b>Quantitative Raster Differencing Unavailable</b>", style_body),
+                Paragraph("Automated pixel differencing was not supplied or imagery could not be resolved for pixel comparison.", style_body),
+            ],
+        ]
+        t_stats = Table(stats_data, colWidths=[2.6 * inch, 4.8 * inch])
+
     t_stats.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#F1F5F9')),
-        ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#FEF3C7')),
+        ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#FEF3C7') if metrics_available else BG_LIGHT),
         ('BOX', (0, 0), (-1, -1), 1, BORDER_COLOR),
         ('INNERGRID', (0, 0), (-1, -1), 0.5, BORDER_COLOR),
         ('TOPPADDING', (0, 0), (-1, -1), 5),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
     ]))
     story.append(t_stats)
-    story.append(Spacer(1, 14))
+    story.append(Spacer(1, 10))
+
+    if px_acct.get('total_valid_pixels'):
+        story.append(Paragraph("<b>PIXEL ACCOUNTING & GROSS-VS-NET RECONCILIATION</b>", style_meta_k))
+        recon_note = gvn.get('overlap_reconciliation') or (
+            f"Valid overlapping pixels: {px_acct.get('total_valid_pixels', 0):,} of "
+            f"{px_acct.get('total_canvas_pixels', 0):,} ({px_acct.get('valid_overlap_pct', 0)}% overlap). "
+            f"Effective pixel scale: {px_acct.get('effective_pixel_area_km2', 'N/A')} km²/px."
+        )
+        story.append(Paragraph(
+            f"• <b>Canvas Resolution:</b> {px_acct.get('canvas_width', '?')} × {px_acct.get('canvas_height', '?')} px "
+            f"({px_acct.get('total_valid_pixels', 0):,} valid overlapping pixels = {px_acct.get('valid_overlap_pct', 0)}% of canvas).<br/>"
+            f"• <b>Effective Area per Valid Pixel:</b> {px_acct.get('effective_pixel_area_km2', 'N/A')} km²/px "
+            f"(Scaled against monitored AOI footprint of {aoi.get('area_km2', 0):.2f} km²).<br/>"
+            f"• <b>Reconciliation:</b> {recon_note}",
+            style_body
+        ))
+        story.append(Spacer(1, 10))
 
     # Analytical Methodology
     story.append(Paragraph("<b>CHANGE DETECTION ALGORITHMIC METHODOLOGY</b>", style_meta_k))
     story.append(Paragraph(
-        "1. <b>Spatial Orthorectification:</b> Both observation rasters are cropped and resampled to matching pixel matrices using Lanczos interpolation.<br/>"
-        "2. <b>Percentile Contrast Balancing:</b> Non-data pixels are masked, and a 2%-98% linear histogram stretch is applied to equalize atmospheric illumination gradients.<br/>"
-        "3. <b>Relative Vegetation Index ($RVI$):</b> Computed as $(G - R) / (G + R + \\epsilon)$ to identify biological canopy absorption.<br/>"
-        "4. <b>Normalized Difference Water Index ($NDWI$):</b> Computed as $(G - B) / (G + B + \\epsilon)$ to track moisture attenuation.<br/>"
-        "5. <b>Soil Brightness Metric:</b> Evaluates mean reflectance intensity $(R + G + B)/3$ to pinpoint impervious ground disturbance and urban sprawling.",
+        "1. <b>Spatial Alignment & Resampling:</b> Both observation composites are cropped to the shared AOI intersection bbox and resampled to identical pixel dimensions using Lanczos interpolation; zero/transparent swath margins are excluded via valid-pixel alpha/reflectance masking.<br/>"
+        "2. <b>Percentile Contrast Normalization:</b> When enabled, a 2%-98% per-channel linear histogram stretch equalizes relative brightness across dates.<br/>"
+        "3. <b>Visible Green-Red Ratio (VGRR Vegetation Proxy):</b> (G - R) / (G + R + epsilon), thresholding browning/loss at d_VGRR &lt; -0.06 (or d_VGRR &lt; -0.03 with d_Bri &gt; 12) and greening at d_VGRR &gt; 0.07. <i>(Visible RGB proxy only — NIR Band 8 is NOT present in RGB previews.)</i><br/>"
+        "4. <b>Visible Green-Blue Ratio (VGBR Water Proxy):</b> (G - B) / (G + B + epsilon), thresholding moisture/water shifts at |d_VGBR| &gt; 0.12 with low brightness (&lt;130). <i>(Visible RGB proxy only — SWIR/NIR NDWI is NOT used.)</i><br/>"
+        "5. <b>Mean Visible Brightness (Bri Disturbance Proxy):</b> (R + G + B) / 3, flagging non-vegetation-loss brightness shifts (d_Bri &gt; 18 or |d_Bri| &gt; 28). High brightness reflects bare soil, sandbars, sediment, glint, or built-up surfaces and cannot alone prove urban construction.",
         style_body
     ))
     story.append(PageBreak())
@@ -641,10 +751,9 @@ def build_pdf_report(config, output_pdf_path):
     # ═════════════════════════════════════════════════════════════
     # PAGE 6: AI INTELLIGENCE FINDINGS & CONCLUSION
     # ═════════════════════════════════════════════════════════════
-    story.append(Paragraph("AI INTELLIGENCE ASSESSMENT & CONCLUSIONS", style_heading))
+    story.append(Paragraph("ANALYTICAL ASSESSMENT, LIMITATIONS & PROVENANCE", style_heading))
     story.append(Paragraph(
-        "Grounded assessment generated by ORBINEX Planetary AI Assistant integrating physical satellite metrics, "
-        "geospatial registries, and multi-temporal change indexes.",
+        "Automated empirical observations paired with explicit sensor, spectral-proxy, and scoring disclosures.",
         style_body
     ))
 
@@ -655,42 +764,66 @@ def build_pdf_report(config, output_pdf_path):
             story.append(Paragraph(f"• {f}", style_body))
         story.append(Spacer(1, 8))
 
-    implications_text = ai.get('implications') or (
-        "The dominant physical shift across this Area of Interest represents built-up development and ground excavation. "
-        "The preservation of surrounding vegetative canopies suggests planned suburban or industrial expansion rather than "
-        "unregulated clear-cutting. Marginal water recession corresponds to seasonal precipitation cycles."
+    default_imp = (
+        "Observed pixel differences measure shifts in 8-bit visible RGB composites (VGRR, VGBR, and brightness). "
+        "In dynamic riverine, agricultural, or peri-urban corridors, seasonal water stage changes, exposed alluvial sandbars, "
+        "crop phenology, and solar geometry frequently produce large visible reflectance shifts without permanent structural land conversion."
+        if metrics_available
+        else "No automated pixel-differencing metrics were available for this report export; visual inspection and full-band multispectral processing are required before quantitative conclusions."
     )
-    story.append(Paragraph("<b>ENVIRONMENTAL & GEOGRAPHICAL IMPLICATIONS:</b>", style_meta_k))
+    implications_text = ai.get('implications') or default_imp
+    story.append(Paragraph("<b>INTERPRETATION & PHYSICAL ATTRIBUTION GUIDANCE:</b>", style_meta_k))
     story.append(Paragraph(implications_text, style_body))
     story.append(Spacer(1, 8))
 
-    story.append(Paragraph("<b>ANALYTICAL LIMITATIONS & UNCERTAINTIES:</b>", style_meta_k))
-    story.append(Paragraph(
-        chg.get('limitations') or (
-            "Spectral proxy indices are calculated from visible bands. Solar azimuth discrepancies, seasonal foliage variations, "
-            "and sub-pixel mixed surface reflectance introduce residual variance (estimated at ±4%). Ground-truth calibration recommended."
-        ),
-        style_body
-    ))
+    story.append(Paragraph("<b>QUALITY SCORING & ANALYTICAL LIMITATIONS:</b>", style_meta_k))
+    quality_note = chg.get('quality_note') or (
+        "The reported heuristic score evaluates valid pixel overlap and seasonal date offset; it is NOT a ground-truth accuracy metric."
+    )
+    limitations_txt = chg.get('limitations') or (
+        "Spectral proxy ratios are computed from visible RGB optical bands rather than calibrated NIR/SWIR reflectance bands. "
+        "Residual variance arises from seasonal phenology, water turbidity/stage, illumination geometry, and histogram stretching."
+    )
+    story.append(Paragraph(f"{limitations_txt}<br/><b>Confidence Score Basis:</b> {quality_note}", style_body))
     story.append(Spacer(1, 8))
 
-    story.append(Paragraph("<b>RECOMMENDED MONITORING ACTIONS:</b>", style_meta_k))
-    story.append(Paragraph(
-        "1. Schedule automatic monthly revisit tasks on Copernicus Sentinel-2 to monitor infrastructure expansion velocity.<br/>"
-        "2. Cross-correlate with Sentinel-1 SAR C-band observations during monsoon/cloud cover periods.<br/>"
-        "3. Set up automated geofence alerts for protected boundaries adjacent to the active AOI.",
-        style_body
-    ))
+    story.append(Paragraph("<b>RECOMMENDED NEXT VERIFICATION STEPS:</b>", style_meta_k))
+    rec_text = ai.get('recommendations') or (
+        "1. Verify dominant heatmap clusters directly against native 10m-20m Sentinel-2 Level-2A NIR/SWIR bands (B8, B11, B12).<br/>"
+        "2. Compare dry-season anniversary dates (matching month/week) to separate hydrological/phenological cycles from permanent construction.<br/>"
+        "3. Validate high-priority riverine or border changes against high-resolution imagery or field reports before operational decisions."
+    )
+    story.append(Paragraph(rec_text, style_body))
     story.append(Spacer(1, 14))
+
+    # Full 64-hex SHA-256 Digest & Truthful Data Provenance
+    platforms_list = prov.get('platforms_used') or list(dict.fromkeys([p for p in [b_plat, a_plat] if p]))
+    platforms_str = ", ".join(platforms_list) if platforms_list else "Optical Earth Observation"
+    data_gateway = prov.get('data_gateway') or "AWS Earth Search v1 STAC (Element84) / Copernicus Sentinel-2 Previews"
+    raster_engine = prov.get('raster_engine') or "ORBINEX Python Engine (NumPy, Pillow, ReportLab PDF)"
+    hash_scope = prov.get('hashed_payload_scope') or "Canonical sorted JSON of aoi, before_observation, after_observation, and change_analysis inputs"
+    sha256_hex = prov.get('config_sha256')
+    if not sha256_hex or len(str(sha256_hex)) != 64:
+        canonical_obj = {
+            "aoi": aoi,
+            "before_observation": b_obs,
+            "after_observation": a_obs,
+            "change_analysis": {k: v for k, v in chg.items() if k != "heatmap_image_path"},
+        }
+        sha256_hex = hashlib.sha256(json.dumps(canonical_obj, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+    status_stamp = "DIGEST COMPUTED • DATA-BOUND EXPORT" if metrics_available else "DIGEST COMPUTED • METADATA/VISUAL ONLY"
 
     # Data Provenance & Verification Sign-Off
     provenance_data = [
-        [Paragraph("<b>DATA PROVENANCE & AUTHENTICITY STAMP</b>", style_meta_k)],
+        [Paragraph("<b>DATA PROVENANCE & CRYPTOGRAPHIC DIGEST</b>", style_meta_k)],
         [Paragraph(
-            "<b>Data Source:</b> European Space Agency (ESA) Copernicus Sentinel-1 & Sentinel-2 Programmes.<br/>"
-            "<b>Hosting Gateway:</b> AWS Earth Search v1 STAC (Element84) Cloud-Optimized GeoTIFFs (COG).<br/>"
-            "<b>Processing Platform:</b> ORBINEX Satellite Intelligence Engine (Python 3.11, NumPy, Pillow, GDAL/Rasterio pipeline).<br/>"
-            f"<b>Verification Hash:</b> SHA256:{abs(hash(str(config))):016x}   •   <b>Status:</b> FULLY VERIFIED",
+            f"<b>Platforms Observed:</b> {platforms_str}.<br/>"
+            f"<b>Hosting Gateway:</b> {data_gateway}.<br/>"
+            f"<b>Processing Platform:</b> {raster_engine}.<br/>"
+            f"<b>SHA-256 Scope:</b> {hash_scope}.<br/>"
+            f"<b>Verification Digest (SHA-256):</b> <font size=8>{sha256_hex}</font><br/>"
+            f"<b>Status:</b> {status_stamp}",
             style_body
         )]
     ]

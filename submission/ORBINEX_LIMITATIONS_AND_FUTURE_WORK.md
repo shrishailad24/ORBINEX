@@ -34,7 +34,8 @@ This document records verified gaps, blocked dependencies, and architectural lim
 ## 4. Security, Governance & Build Environment
 
 - **RBAC (`x-orbinex-role`):** `/api/geointel/ops` enforces `viewer`, `analyst`, and `admin` role checks with audit logging and secret redaction, but uses a header-based role selector for local demonstration rather than an external OAuth/JWT identity provider.
-- **Full-Repo ESLint & Production Build:**
+- **Full-Repo ESLint, Production Build & Live Render:**
   - Unscoped `npm.cmd run lint` runs out of Node heap memory because `eslint.config.mjs` does not ignore `public/vendor/`, `intel/node_modules/`, or `runs/`.
-  - `npm.cmd run build` on this Windows host hit `connect EACCES 127.0.0.1` in Turbopack loader worker IPC; `npm.cmd run dev` runs cleanly on port `3000`.
+  - `npm.cmd run build` on default `.next` inside the restricted sandbox hit `connect EACCES 127.0.0.1` in Turbopack loader worker IPC; isolated `NEXT_DIST_DIR=.next-prod-verify npm.cmd run build` passed (`6.5s`, `74/74` pages, `standalone/server.js`), while **live Render deployment remains `NOT COMPLETED`** until pushed to GitHub and applied on Render.
+- **Google Earth 3D & GEE:** Covered via architecture audit & setup guide (`ORBINEX_GOOGLE_EARTH_GEE_ARCHITECTURE_AUDIT.md`); not yet implemented or provisioned with cloud keys.
 - **Automated Test Environment:** 2 Vitest files (`intel/server.test.ts` and `src/app/api/cctv/proxy/route.test.ts`) fail inside the restricted sandbox due to `connect EACCES 127.0.0.1` when connecting to ephemeral localhost test servers, and `oscd-multispectral.test.ts` fails Gate 6 because `data/oscd_multispectral` is not present on disk.

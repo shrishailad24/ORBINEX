@@ -66,7 +66,7 @@ Executes `aligner.py` sub-pixel phase cross-registration, CRS normalization, and
 - Errors: `400` missing paths or invalid `aoiBbox`.
 
 ### `POST /api/satellite/analyse`
-Executes `analyzer.py` pixel/NDVI proxy change detection and generates a base64 change heatmap PNG.
+Executes `analyzer.py` visible-band RGB spectral proxy change detection (`VGRR`, `VGBR`, Brightness), pixel accounting, and base64 change heatmap PNG generation.
 - Body: `{ "beforeUrl": "...", "afterUrl": "...", "areaKm2": 100, "beforeDate": "2020-03-10", "afterDate": "2024-02-28" }`.
 - Errors: `400` missing or invalid URL.
 

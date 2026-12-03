@@ -24,7 +24,7 @@
 
 ## Step 4: Co-Registration, Change Detection & Specialist AI (3:30 – 4:45)
 1. Click **Run Geospatial Co-Registration** (`/api/satellite/align`) to show sub-pixel RMSE, overlap %, and CRS (`UTM` / `WGS84`).
-2. Click **Run Change Detection** (`/api/satellite/analyse`) to display the pixel/NDVI change summary and heatmap overlay.
+2. Click **Run Change Detection** (`/api/satellite/analyse`) to display the visible RGB proxy (`VGRR`/`VGBR`/Brightness) pixel-accounting summary and heatmap overlay.
 3. Click **Run Specialist AI Suite** (`/api/satellite/ai/infer`) to inspect Forest, Building, Water, and WorldCover land-class shifts plus GeoJSON change vectors.
 
 ## Step 5: Operations, Alerts, Governance & PDF Export (4:45 – 6:30)
