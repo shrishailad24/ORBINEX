@@ -14,8 +14,9 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV UV_THREADPOOL_SIZE=64
 
-# Install Python 3 runtime and geospatial dependencies for ORBINEX engine
-RUN apk add --no-cache python3 py3-pip py3-numpy py3-pillow py3-scipy py3-reportlab && \
+# Install Python 3 runtime and geospatial + optional Earth Engine dependencies for ORBINEX engine
+RUN apk add --no-cache python3 py3-pip py3-numpy py3-pillow py3-scipy py3-reportlab py3-cryptography py3-cffi && \
+    pip3 install --no-cache-dir --break-system-packages earthengine-api && \
     ln -sf /usr/bin/python3 /usr/bin/python
 
 RUN addgroup --system --gid 1001 nodejs && \
@@ -25,6 +26,7 @@ COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/src/lib/satellite/*.py ./src/lib/satellite/
+COPY --from=builder --chown=nextjs:nodejs /app/src/lib/gee/*.py ./src/lib/gee/
 RUN mkdir -p /app/.cache && chown -R nextjs:nodejs /app/.cache
 
 USER nextjs

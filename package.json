@@ -4,9 +4,9 @@
   "description": "ORBINEX — Global Geospatial Intelligence Platform",
   "private": true,
   "scripts": {
-    "predev": "node tools/prepare-map-worker.mjs",
+    "predev": "node tools/prepare-map-worker.mjs && node tools/prepare-cesium-assets.mjs",
     "dev": "next dev",
-    "prebuild": "node tools/prepare-map-worker.mjs",
+    "prebuild": "node tools/prepare-map-worker.mjs && node tools/prepare-cesium-assets.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -17,6 +17,7 @@
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
     "@vercel/analytics": "^2.0.1",
+    "cesium": "^1.148.1",
     "framer-motion": "^12.38.0",
     "geotiff": "^3.0.5",
     "google-libphonenumber": "^3.2.44",

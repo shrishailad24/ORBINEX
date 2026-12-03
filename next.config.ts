@@ -35,6 +35,7 @@ const nextConfig: NextConfig = {
       './node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
       './node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
       './src/lib/satellite/*.py',
+      './src/lib/gee/*.py',
     ],
   },
   transpilePackages: ['react-map-gl', 'mapbox-gl', 'maplibre-gl'],

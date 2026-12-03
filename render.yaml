@@ -39,3 +39,12 @@ services:
         sync: false
       - key: AIS_API_KEY
         sync: false
+      # Optional Google Earth Engine (Sentinel-2 SR NDVI/NDWI) & Cesium 3D Photorealistic Tiles
+      - key: GEE_PROJECT_ID
+        sync: false
+      - key: GEE_SERVICE_ACCOUNT_EMAIL
+        sync: false
+      - key: GEE_PRIVATE_KEY_JSON
+        sync: false
+      - key: NEXT_PUBLIC_GOOGLE_MAPS_TILE_API_KEY
+        sync: false
