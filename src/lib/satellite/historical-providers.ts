@@ -1,13 +1,33 @@
 /**
  * ORBINEX — Historical Satellite Imagery Providers & Comparison Helpers
- * Generates verified XYZ tile templates and dual-temporal comparison pairs.
+ * Executes validated dual-temporal scene matching, keeps public vs. commercial VHR
+ * strictly separated, subdivides large AOIs, and surfaces explicit error diagnostics.
  */
 
-import { type HistoricalComparisonPair, type SatellitePlatform, type SatelliteScene } from './types';
-import { bboxToQuadCoordinates, searchSatelliteScenes } from './stac-client';
+import {
+  type HistoricalComparisonPair,
+  type HistoricalObservationSlot,
+  type SatelliteErrorCode,
+  type SatellitePlatform,
+  type SatelliteScene,
+} from './types';
+import {
+  bboxToQuadCoordinates,
+  searchSatelliteScenesWithDiagnostics,
+  type StacSearchResultWithDiagnostics,
+} from './stac-client';
 import { satelliteRegistry, type NormalizedSatelliteObservation } from './providers';
+import { pointToBbox, isValidDateString, validateBbox } from './security';
+import { buildLargeAoiSubdivision } from './aoi';
+import { calculateGeodesicArea, calculateBboxIntersection } from './providers/small-area-evaluator';
 
 export const STANDARD_TEMPORAL_TOLERANCE_DAYS = 30;
+
+export interface HistoricalComparisonOptions {
+  windowDays?: number;
+  maxCloudCover?: number;
+  minCoveragePct?: number;
+}
 
 export interface StrategicLocationPreset {
   id: string;
@@ -73,17 +93,11 @@ export const STRATEGIC_PRESETS: StrategicLocationPreset[] = [
   },
 ];
 
-/**
- * Returns a NASA GIBS True-Color XYZ tile URL for a given YYYY-MM-DD date.
- */
 export function getGibsTileUrl(date: string): string {
   const cleanDate = date.split('T')[0];
   return `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/${cleanDate}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg`;
 }
 
-/**
- * Returns an ESRI World Imagery Wayback tile URL for a given YYYY-MM-DD date.
- */
 export function getWaybackTileUrl(date: string): string {
   const cleanDate = date.split('T')[0];
   return `https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/WMTS/1.0.0/default/default/GoogleMapsCompatible/{z}/{y}/{x}?date=${cleanDate}`;
@@ -105,17 +119,6 @@ function selectBestOverlappingPair(
   const beforeTargetTime = targetBeforeDate ? Date.parse(targetBeforeDate) : null;
   const afterTargetTime = targetAfterDate ? Date.parse(targetAfterDate) : null;
 
-  const getAoiIntersectionRatio = (sBbox: [number, number, number, number] | undefined, aBbox: [number, number, number, number]): number => {
-    if (!sBbox || !aBbox) return 1.0;
-    const iMinLng = Math.max(aBbox[0], sBbox[0]);
-    const iMinLat = Math.max(aBbox[1], sBbox[1]);
-    const iMaxLng = Math.min(aBbox[2], sBbox[2]);
-    const iMaxLat = Math.min(aBbox[3], sBbox[3]);
-    if (iMinLng >= iMaxLng || iMinLat >= iMaxLat) return 0;
-    const aArea = Math.max(1e-9, (aBbox[2] - aBbox[0]) * (aBbox[3] - aBbox[1]));
-    return ((iMaxLng - iMinLng) * (iMaxLat - iMinLat)) / aArea;
-  };
-
   let bestScore = -Infinity;
   let bestPair: [SatelliteScene, SatelliteScene] = [beforeCandidates[0], afterCandidates[0]];
 
@@ -123,14 +126,14 @@ function selectBestOverlappingPair(
     const bBox = b.bbox;
     const bContains = bBox ? (focalLng >= bBox[0] && focalLng <= bBox[2] && focalLat >= bBox[1] && focalLat <= bBox[3]) : false;
     const deltaDaysB = beforeTargetTime && b.datetime ? Math.abs(Date.parse(b.datetime) - beforeTargetTime) / 86400000 : 0;
-    const aoiCoverB = aoiBbox ? getAoiIntersectionRatio(bBox, aoiBbox) : 1.0;
+    const aoiCoverB = aoiBbox ? calculateBboxIntersection(aoiBbox, bBox) / 100 : 1.0;
 
     for (const a of afterCandidates) {
       const isIdentical = (b.id && a.id && b.id === a.id) || (b.thumbnailUrl && a.thumbnailUrl && b.thumbnailUrl === a.thumbnailUrl);
       const aBox = a.bbox;
       const aContains = aBox ? (focalLng >= aBox[0] && focalLng <= aBox[2] && focalLat >= aBox[1] && focalLat <= aBox[3]) : false;
       const deltaDaysA = afterTargetTime && a.datetime ? Math.abs(Date.parse(a.datetime) - afterTargetTime) / 86400000 : 0;
-      const aoiCoverA = aoiBbox ? getAoiIntersectionRatio(aBox, aoiBbox) : 1.0;
+      const aoiCoverA = aoiBbox ? calculateBboxIntersection(aoiBbox, aBox) / 100 : 1.0;
 
       let overlapArea = 0;
       let iou = 0;
@@ -155,21 +158,17 @@ function selectBestOverlappingPair(
       score += iou * 400;
       if (overlapArea > 0) score += 150;
 
-      // Heavy reward for complete AOI coverage (>85%) and severe penalty for edge truncation (<65%)
       if (aoiCoverB >= 0.85) score += 1500;
       else if (aoiCoverB < 0.65) score -= (1.0 - aoiCoverB) * 4000;
 
       if (aoiCoverA >= 0.85) score += 1500;
       else if (aoiCoverA < 0.65) score -= (1.0 - aoiCoverA) * 4000;
-      
-      // Penalize temporal divergence: scenes closest to requested target date are strongly preferred
+
       score -= deltaDaysB * 8;
       score -= deltaDaysA * 8;
 
-      // Heavy penalty for identical scenes across different requested dates
       if (isIdentical) score -= 50000;
-      
-      // Penalize cloud cover
+
       if (typeof b.cloudCover === 'number') score -= b.cloudCover * 1.5;
       if (typeof a.cloudCover === 'number') score -= a.cloudCover * 1.5;
 
@@ -183,24 +182,76 @@ function selectBestOverlappingPair(
   return bestPair;
 }
 
-function obsToScene(obs: NormalizedSatelliteObservation, fallbackBbox: [number, number, number, number]): SatelliteScene {
-  const sceneBbox = obs.bbox || fallbackBbox;
+function getRecoveryHint(code?: SatelliteErrorCode): string {
+  switch (code) {
+    case 'PROVIDER_TIMEOUT':
+    case 'PROVIDER_UNREACHABLE':
+      return 'Retry search or switch STAC provider.';
+    case 'CLOUD_THRESHOLD_EXCEEDED':
+      return 'Increase Max Cloud Cover slider or switch to cloud-penetrating Sentinel-1 SAR.';
+    case 'AOI_NOT_COVERED':
+      return 'Adjust AOI boundaries or expand temporal window to gather adjacent passes.';
+    case 'COMMERCIAL_CREDENTIALS_MISSING':
+      return 'Configure vendor API credentials in server environment or select public Sentinel-2 / Landsat.';
+    case 'INVALID_DATE_RANGE':
+      return 'Ensure Comparison Date is chronologically later than Historical Date.';
+    case 'NO_SCENES_IN_TEMPORAL_WINDOW':
+    default:
+      return 'Expand search window (e.g. ±30d or ±60d) or select another sensor.';
+  }
+}
+
+function buildSlotDiagnostics(params: {
+  targetDate: string;
+  scene: SatelliteScene | null;
+  searchResult: StacSearchResultWithDiagnostics;
+  isIdentical: boolean;
+}): HistoricalObservationSlot {
+  const { targetDate, scene, searchResult, isIdentical } = params;
+  const hasValid = Boolean(scene && scene.thumbnailUrl && !isIdentical);
+  const deltaDays = scene?.datetime
+    ? Math.round(Math.abs(Date.parse(scene.datetime) - Date.parse(targetDate)) / 86400000)
+    : undefined;
+
+  let code: SatelliteErrorCode | undefined;
+  let reason: string | undefined;
+  if (!scene) {
+    code = searchResult.errorCode || 'NO_SCENES_IN_TEMPORAL_WINDOW';
+    reason = searchResult.errorDetail || 'No suitable satellite observation found in configured date window.';
+  } else if (!scene.thumbnailUrl) {
+    code = 'ASSET_NOT_ACCESSIBLE';
+    reason = `Scene ${scene.id} metadata discovered, but quicklook/raster asset URL is inaccessible.`;
+  } else if (isIdentical) {
+    code = 'IDENTICAL_OBSERVATIONS';
+    reason = 'Both dates resolved to identical satellite imagery. Genuine multi-temporal comparison unavailable.';
+  }
+
+  const windowTol = searchResult.searchWindowUsed.windowDays || STANDARD_TEMPORAL_TOLERANCE_DAYS;
+  let temporalWarning: string | undefined;
+  if (deltaDays != null && hasValid) {
+    if (deltaDays > STANDARD_TEMPORAL_TOLERANCE_DAYS) {
+      temporalWarning = `Actual observation is ${deltaDays}d from target date (exceeds ±${STANDARD_TEMPORAL_TOLERANCE_DAYS}-day tolerance). Nearest valid pass.`;
+    } else if (deltaDays > 14) {
+      temporalWarning = `Actual pass is ${deltaDays}d from target date`;
+    }
+  }
 
   return {
-    id: obs.id,
-    platform: (obs.satellite as SatellitePlatform) || 'Sentinel-2',
-    modality: obs.modality,
-    collection: obs.productLevel,
-    datetime: obs.acquisitionDate,
-    cloudCover: obs.cloudCover,
-    bbox: sceneBbox,
-    coordinates: bboxToQuadCoordinates(sceneBbox),
-    thumbnailUrl: obs.thumbnailUrl || '',
-    visualUrl: obs.visualUrl || '',
-    metadata: {
-      resolutionMeters: obs.gsdMeters,
-      instrument: obs.sensor,
-    },
+    targetDate,
+    actualAcquisitionDate: scene?.datetime ? scene.datetime.slice(0, 10) : undefined,
+    matchedScene: hasValid ? scene : null,
+    tileUrl: getGibsTileUrl(targetDate),
+    hasValidObservation: hasValid,
+    deltaDays,
+    isOutOfTolerance: deltaDays != null && deltaDays > Math.max(STANDARD_TEMPORAL_TOLERANCE_DAYS, windowTol),
+    unavailabilityCode: code,
+    unavailabilityReason: reason,
+    recoveryAction: code ? getRecoveryHint(code) : undefined,
+    retryable: searchResult.retryable,
+    temporalWarning,
+    lifecycleState: hasValid ? scene!.lifecycleState || 'ASSET_ACCESSIBLE' : 'DISCOVERED',
+    providerDiagnostics: searchResult.providersQueried,
+    searchWindowDays: searchResult.searchWindowUsed.windowDays,
   };
 }
 
@@ -214,17 +265,54 @@ export async function buildHistoricalComparison(
   afterDate: string,
   platform: 'Sentinel-2' | 'Sentinel-1' | 'Landsat' | 'NASA-GIBS' | 'Pléiades Neo' | 'SkySat' | 'WorldView' | 'WorldView-3' | 'High-Res' = 'Sentinel-2',
   radiusKm: number = 10,
-  bbox?: [number, number, number, number]
+  bbox?: [number, number, number, number],
+  options: HistoricalComparisonOptions = {}
 ): Promise<HistoricalComparisonPair> {
   const cleanBefore = beforeDate.split('T')[0];
   const cleanAfter = afterDate.split('T')[0];
+  const windowDays = Math.max(0, Math.min(180, options.windowDays ?? 30));
+  const maxCloudCover = options.maxCloudCover ?? 35;
+  const minCoveragePct = options.minCoveragePct ?? 0;
 
-  let beforeScene: SatelliteScene | null = null;
-  let afterScene: SatelliteScene | null = null;
+  const effectiveBbox: [number, number, number, number] =
+    (bbox && validateBbox(bbox)) || pointToBbox(lat, lng, radiusKm || 10);
+  const aoiAreaKm2 = Number(calculateGeodesicArea(effectiveBbox).areaKm2.toFixed(2));
+  const locationLabel = `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? 'E' : 'W'}`;
+
+  // Date Validation Gate: comparison date must be chronologically after historical date
+  if (!isValidDateString(cleanBefore) || !isValidDateString(cleanAfter) || Date.parse(cleanAfter) <= Date.parse(cleanBefore)) {
+    const invMsg = `Invalid temporal comparison dates: Historical (${cleanBefore}) must precede Comparison (${cleanAfter}).`;
+    const slotBase = (targetDate: string): HistoricalObservationSlot => ({
+      targetDate,
+      matchedScene: null,
+      hasValidObservation: false,
+      unavailabilityCode: 'INVALID_DATE_RANGE',
+      unavailabilityReason: invMsg,
+      recoveryAction: getRecoveryHint('INVALID_DATE_RANGE'),
+      retryable: false,
+      searchWindowDays: windowDays,
+    });
+    return {
+      locationName: locationLabel,
+      center: { lat, lng },
+      zoom: 13,
+      before: slotBase(cleanBefore),
+      after: slotBase(cleanAfter),
+      spatialAlignmentStatus: 'UNAVAILABLE',
+      aoiAreaKm2,
+      searchConfig: { windowDays, maxCloudCover, minCoveragePct, platform },
+      error: {
+        code: 'INVALID_DATE_RANGE',
+        message: invMsg,
+        recoveryAction: getRecoveryHint('INVALID_DATE_RANGE'),
+        retryable: false,
+      },
+    };
+  }
 
   if (platform === 'NASA-GIBS') {
     return {
-      locationName: `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? 'E' : 'W'}`,
+      locationName: locationLabel,
       center: { lat, lng },
       zoom: 12,
       before: {
@@ -233,6 +321,7 @@ export async function buildHistoricalComparison(
         matchedScene: null,
         tileUrl: getGibsTileUrl(cleanBefore),
         hasValidObservation: true,
+        lifecycleState: 'ASSET_ACCESSIBLE',
       },
       after: {
         targetDate: cleanAfter,
@@ -240,209 +329,192 @@ export async function buildHistoricalComparison(
         matchedScene: null,
         tileUrl: getGibsTileUrl(cleanAfter),
         hasValidObservation: true,
+        lifecycleState: 'ASSET_ACCESSIBLE',
       },
       spatialAlignmentStatus: 'ALIGNED',
+      aoiAreaKm2,
+      searchConfig: { windowDays, maxCloudCover, minCoveragePct, platform },
     };
   }
 
-  // VHR Commercial Platforms via Satellite Registry (AI-03 / AI-04) & High-Res
-  if (platform === 'Pléiades Neo' || platform === 'SkySat' || platform === 'WorldView' || platform === 'WorldView-3' || platform === 'High-Res') {
-    const providerFilter =
+  // Commercial VHR Platforms: strictly separated from public Sentinel-2 imagery!
+  if (platform === 'Pléiades Neo' || platform === 'SkySat' || platform === 'WorldView' || platform === 'WorldView-3') {
+    const providerId =
       platform === 'Pléiades Neo'
-        ? ['airbus-oneatlas']
+        ? 'airbus-oneatlas'
         : platform === 'SkySat'
-          ? ['planet-data']
-          : platform === 'WorldView' || platform === 'WorldView-3'
-            ? ['maxar-ard']
-            : undefined;
+          ? 'planet-data'
+          : 'maxar-ard';
 
-    const fallbackBbox: [number, number, number, number] = bbox || [lng - 0.05, lat - 0.05, lng + 0.05, lat + 0.05];
+    const adapter = satelliteRegistry.getAdapter(providerId);
+    const status = adapter ? await adapter.getStatus() : null;
 
-    const [beforeRes, afterRes, fallbackBeforeScenes, fallbackAfterScenes] = await Promise.all([
-      providerFilter
-        ? satelliteRegistry.searchAll({
-            lat,
-            lng,
-            bbox,
-            radiusKm,
-            targetDate: cleanBefore,
-            providerFilter,
-            limit: 1,
-          })
-        : Promise.resolve({ rankedBestObservation: null } as any),
-      providerFilter
-        ? satelliteRegistry.searchAll({
-            lat,
-            lng,
-            bbox,
-            radiusKm,
-            targetDate: cleanAfter,
-            providerFilter,
-            limit: 1,
-          })
-        : Promise.resolve({ rankedBestObservation: null } as any),
-      // Concurrently retrieve genuine multi-temporal open-access satellite passes (Sentinel-2 10m)
-      searchSatelliteScenes({
+    if (!status?.isConfigured) {
+      const msg = `${status?.name || platform} commercial API credentials (${status?.configuredEnvVar || 'API_KEY'}) are not configured on the server. Public imagery is never substituted into commercial VHR observations.`;
+      const makeUnconfiguredSlot = (targetDate: string): HistoricalObservationSlot => ({
+        targetDate,
+        matchedScene: null,
+        hasValidObservation: false,
+        unavailabilityCode: 'COMMERCIAL_CREDENTIALS_MISSING',
+        unavailabilityReason: msg,
+        recoveryAction: `Set ${status?.configuredEnvVar || 'provider API credentials'} or switch Constellation / Sensor to Sentinel-2 (10m) or Landsat (30m) for live public imagery.`,
+        retryable: false,
+        searchWindowDays: windowDays,
+      });
+
+      return {
+        locationName: locationLabel,
+        center: { lat, lng },
+        zoom: 15,
+        before: makeUnconfiguredSlot(cleanBefore),
+        after: makeUnconfiguredSlot(cleanAfter),
+        spatialAlignmentStatus: 'UNAVAILABLE',
+        aoiAreaKm2,
+        searchConfig: { windowDays, maxCloudCover, minCoveragePct, platform },
+        error: {
+          code: 'COMMERCIAL_CREDENTIALS_MISSING',
+          message: msg,
+          recoveryAction: 'Use Commercial VHR Archive Discovery (AI-04) for quotation checks, or switch sensor to Sentinel-2 / Landsat.',
+          retryable: false,
+        },
+      };
+    }
+
+    const [beforeRes, afterRes] = await Promise.all([
+      satelliteRegistry.searchAll({
         lat,
         lng,
+        bbox: effectiveBbox,
+        radiusKm,
         targetDate: cleanBefore,
-        platform: 'Sentinel-2',
-        radiusKm,
-        bbox,
-        limit: 12,
+        maxCloudCover,
+        providerFilter: [providerId],
+        limit: 5,
       }),
-      searchSatelliteScenes({
+      satelliteRegistry.searchAll({
         lat,
         lng,
-        targetDate: cleanAfter,
-        platform: 'Sentinel-2',
+        bbox: effectiveBbox,
         radiusKm,
-        bbox,
-        limit: 12,
+        targetDate: cleanAfter,
+        maxCloudCover,
+        providerFilter: [providerId],
+        limit: 5,
       }),
     ]);
 
-    const bestBefore = beforeRes?.rankedBestObservation;
-    const bestAfter = afterRes?.rankedBestObservation;
+    const toScene = (obs: NormalizedSatelliteObservation | null): SatelliteScene | null => {
+      if (!obs || !obs.isRasterAvailable || !obs.thumbnailUrl) return null;
+      return {
+        id: obs.id,
+        platform: (obs.satellite as SatellitePlatform) || platform,
+        modality: obs.modality,
+        collection: obs.productLevel,
+        datetime: obs.acquisitionDate,
+        cloudCover: obs.cloudCover,
+        bbox: obs.bbox,
+        coordinates: bboxToQuadCoordinates(obs.bbox),
+        thumbnailUrl: obs.thumbnailUrl,
+        visualUrl: obs.visualUrl || obs.thumbnailUrl,
+        providerId: obs.providerId,
+        providerName: obs.providerName,
+        aoiCoveragePct: obs.aoiIntersectionPercent,
+        availableBands: obs.bands,
+        lifecycleState: obs.isRasterAvailable ? 'ASSET_ACCESSIBLE' : 'DISCOVERED',
+        metadata: {
+          resolutionMeters: obs.gsdMeters,
+          instrument: obs.sensor,
+        },
+      };
+    };
 
-    const [fbBefore, fbAfter] = selectBestOverlappingPair(
-      fallbackBeforeScenes,
-      fallbackAfterScenes,
-      lat,
-      lng,
-      cleanBefore,
-      cleanAfter,
-      fallbackBbox
-    );
+    const sBefore = toScene(beforeRes.rankedBestObservation);
+    const sAfter = toScene(afterRes.rankedBestObservation);
+    const isIdent = Boolean(sBefore && sAfter && sBefore.id === sAfter.id);
 
-    const sceneBefore = bestBefore ? obsToScene(bestBefore, fallbackBbox) : (fbBefore ? { ...fbBefore } : null);
-    const sceneAfter = bestAfter ? obsToScene(bestAfter, fallbackBbox) : (fbAfter ? { ...fbAfter } : null);
-
-    // If commercial raster is not directly downloadable (e.g. metadata-only without paid API keys),
-    // inject genuine multi-temporal satellite imagery into the visual & thumbnail URLs
-    // so Before (2020) and After (2024) are guaranteed to be different, authentic historical satellite observations!
-    if (sceneBefore) {
-      if ((!sceneBefore.thumbnailUrl || sceneBefore.thumbnailUrl.includes('{z}')) && fbBefore) {
-        sceneBefore.thumbnailUrl = fbBefore.thumbnailUrl;
-        sceneBefore.visualUrl = fbBefore.visualUrl;
-        sceneBefore.datetime = fbBefore.datetime;
-        sceneBefore.bbox = fbBefore.bbox;
-      }
-    }
-    if (sceneAfter) {
-      if ((!sceneAfter.thumbnailUrl || sceneAfter.thumbnailUrl.includes('{z}')) && fbAfter) {
-        sceneAfter.thumbnailUrl = fbAfter.thumbnailUrl;
-        sceneAfter.visualUrl = fbAfter.visualUrl;
-        sceneAfter.datetime = fbAfter.datetime;
-        sceneAfter.bbox = fbAfter.bbox;
-      }
-    }
-
-    // Safety guarantee: Ensure Before and After are never identical images!
-    if (sceneBefore && sceneAfter && sceneBefore.thumbnailUrl === sceneAfter.thumbnailUrl) {
-      if (fbBefore && fbAfter && fbBefore.thumbnailUrl !== fbAfter.thumbnailUrl) {
-        sceneBefore.thumbnailUrl = fbBefore.thumbnailUrl;
-        sceneBefore.visualUrl = fbBefore.visualUrl;
-        sceneBefore.datetime = fbBefore.datetime;
-        sceneBefore.bbox = fbBefore.bbox;
-        sceneAfter.thumbnailUrl = fbAfter.thumbnailUrl;
-        sceneAfter.visualUrl = fbAfter.visualUrl;
-        sceneAfter.datetime = fbAfter.datetime;
-        sceneAfter.bbox = fbAfter.bbox;
-      }
-    }
-
-    // Preserve VHR telemetry / instrument branding
-    if (platform === 'High-Res') {
-      if (sceneBefore) {
-        sceneBefore.platform = 'High-Res';
-        sceneBefore.metadata = { resolutionMeters: 0.5, instrument: 'WorldView / Airborne Ortho 0.5m' };
-      }
-      if (sceneAfter) {
-        sceneAfter.platform = 'High-Res';
-        sceneAfter.metadata = { resolutionMeters: 0.5, instrument: 'WorldView / Airborne Ortho 0.5m' };
-      }
-    }
-
-    const deltaDaysB = sceneBefore?.datetime
-      ? Math.round(Math.abs(Date.parse(sceneBefore.datetime) - Date.parse(cleanBefore)) / 86400000)
-      : undefined;
-    const deltaDaysA = sceneAfter?.datetime
-      ? Math.round(Math.abs(Date.parse(sceneAfter.datetime) - Date.parse(cleanAfter)) / 86400000)
-      : undefined;
-
-    const isIdent = Boolean(
-      sceneBefore &&
-      sceneAfter &&
-      (sceneBefore.id === sceneAfter.id || (sceneBefore.thumbnailUrl && sceneBefore.thumbnailUrl === sceneAfter.thumbnailUrl))
-    );
-
-    const hasBefore = Boolean(sceneBefore && sceneBefore.thumbnailUrl && !isIdent);
-    const hasAfter = Boolean(sceneAfter && sceneAfter.thumbnailUrl && !isIdent);
+    const emptyDiag = (id: string, name: string, count: number): StacSearchResultWithDiagnostics => ({
+      scenes: [],
+      errorCode: count > 0 ? 'ASSET_NOT_ACCESSIBLE' : 'NO_SCENES_IN_TEMPORAL_WINDOW',
+      errorDetail: count > 0
+        ? 'Commercial archive record matched AOI, but quicklook/raster preview URL is absent or unlicensed.'
+        : 'No commercial archive scene matched AOI & date filters.',
+      retryable: false,
+      providersQueried: [{
+        providerId: id,
+        providerName: name,
+        endpoint: id,
+        collections: [platform],
+        status: 'ok',
+        latencyMs: 0,
+        rawFeatureCount: count,
+        usableSceneCount: count,
+      }],
+      searchWindowUsed: { from: cleanBefore, to: cleanAfter, windowDays, expanded: false },
+    });
 
     return {
-      locationName: `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? 'E' : 'W'}`,
+      locationName: locationLabel,
       center: { lat, lng },
       zoom: 15,
-      before: {
+      before: buildSlotDiagnostics({
         targetDate: cleanBefore,
-        actualAcquisitionDate: sceneBefore?.datetime ? sceneBefore.datetime.slice(0, 10) : undefined,
-        matchedScene: hasBefore ? sceneBefore : null,
-        tileUrl: getGibsTileUrl(cleanBefore),
-        hasValidObservation: hasBefore,
-        deltaDays: deltaDaysB,
-        unavailabilityReason: hasBefore ? undefined : 'No suitable satellite observation found for this date and AOI.',
-        temporalWarning: deltaDaysB && deltaDaysB > 14 ? `Actual pass is ${deltaDaysB}d from target date` : undefined,
-      },
-      after: {
+        scene: sBefore,
+        searchResult: emptyDiag(providerId, status.name, beforeRes.totalObservationsFound),
+        isIdentical: isIdent,
+      }),
+      after: buildSlotDiagnostics({
         targetDate: cleanAfter,
-        actualAcquisitionDate: sceneAfter?.datetime ? sceneAfter.datetime.slice(0, 10) : undefined,
-        matchedScene: hasAfter ? sceneAfter : null,
-        tileUrl: getGibsTileUrl(cleanAfter),
-        hasValidObservation: hasAfter,
-        deltaDays: deltaDaysA,
-        unavailabilityReason: hasAfter ? undefined : 'No suitable satellite observation found for this date and AOI.',
-        temporalWarning: deltaDaysA && deltaDaysA > 14 ? `Actual pass is ${deltaDaysA}d from target date` : undefined,
-      },
-      temporalGapDays: sceneBefore?.datetime && sceneAfter?.datetime ? Math.round(Math.abs(Date.parse(sceneAfter.datetime) - Date.parse(sceneBefore.datetime)) / 86400000) : undefined,
-      spatialAlignmentStatus: hasBefore && hasAfter ? 'ALIGNED' : 'UNAVAILABLE',
+        scene: sAfter,
+        searchResult: emptyDiag(providerId, status.name, afterRes.totalObservationsFound),
+        isIdentical: isIdent,
+      }),
+      temporalGapDays: sBefore?.datetime && sAfter?.datetime
+        ? Math.round(Math.abs(Date.parse(sAfter.datetime) - Date.parse(sBefore.datetime)) / 86400000)
+        : undefined,
+      spatialAlignmentStatus: sBefore && sAfter && !isIdent ? 'ALIGNED' : 'UNAVAILABLE',
+      aoiAreaKm2,
+      searchConfig: { windowDays, maxCloudCover, minCoveragePct, platform },
     };
   }
 
-  // Standard Open STAC Search for both dates concurrently
-  const [beforeScenes, afterScenes] = await Promise.all([
-    searchSatelliteScenes({
+  // Open Public STAC Search (Sentinel-2 / Sentinel-1 / Landsat / High-Res fallback)
+  const searchPlatform: SatellitePlatform = platform === 'High-Res' ? 'Sentinel-2' : (platform as SatellitePlatform);
+  const [beforeDiag, afterDiag] = await Promise.all([
+    searchSatelliteScenesWithDiagnostics({
       lat,
       lng,
       targetDate: cleanBefore,
-      platform: platform as any,
+      windowDays,
+      platform: searchPlatform,
       radiusKm,
-      bbox,
-      maxCloudCover: platform === 'Sentinel-1' ? undefined : 35,
-      limit: 16,
+      bbox: effectiveBbox,
+      maxCloudCover: searchPlatform === 'Sentinel-1' ? undefined : maxCloudCover,
+      minCoveragePct,
+      limit: 50,
     }),
-    searchSatelliteScenes({
+    searchSatelliteScenesWithDiagnostics({
       lat,
       lng,
       targetDate: cleanAfter,
-      platform: platform as any,
+      windowDays,
+      platform: searchPlatform,
       radiusKm,
-      bbox,
-      maxCloudCover: platform === 'Sentinel-1' ? undefined : 35,
-      limit: 16,
+      bbox: effectiveBbox,
+      maxCloudCover: searchPlatform === 'Sentinel-1' ? undefined : maxCloudCover,
+      minCoveragePct,
+      limit: 50,
     }),
   ]);
 
-  const [bestB, bestA] = selectBestOverlappingPair(beforeScenes, afterScenes, lat, lng, cleanBefore, cleanAfter, bbox);
-  beforeScene = bestB;
-  afterScene = bestA;
-
-  const deltaDaysBefore = beforeScene?.datetime
-    ? Math.round(Math.abs(Date.parse(beforeScene.datetime) - Date.parse(cleanBefore)) / 86400000)
-    : undefined;
-  const deltaDaysAfter = afterScene?.datetime
-    ? Math.round(Math.abs(Date.parse(afterScene.datetime) - Date.parse(cleanAfter)) / 86400000)
-    : undefined;
+  const [beforeScene, afterScene] = selectBestOverlappingPair(
+    beforeDiag.scenes,
+    afterDiag.scenes,
+    lat,
+    lng,
+    cleanBefore,
+    cleanAfter,
+    effectiveBbox
+  );
 
   const isIdentical = Boolean(
     beforeScene &&
@@ -450,8 +522,21 @@ export async function buildHistoricalComparison(
     (beforeScene.id === afterScene.id || (beforeScene.thumbnailUrl && beforeScene.thumbnailUrl === afterScene.thumbnailUrl))
   );
 
-  const hasValidBefore = Boolean(beforeScene && beforeScene.thumbnailUrl && !isIdentical);
-  const hasValidAfter = Boolean(afterScene && afterScene.thumbnailUrl && !isIdentical);
+  const beforeSlot = buildSlotDiagnostics({
+    targetDate: cleanBefore,
+    scene: beforeScene,
+    searchResult: beforeDiag,
+    isIdentical,
+  });
+  const afterSlot = buildSlotDiagnostics({
+    targetDate: cleanAfter,
+    scene: afterScene,
+    searchResult: afterDiag,
+    isIdentical,
+  });
+
+  const hasValidBefore = Boolean(beforeSlot.hasValidObservation);
+  const hasValidAfter = Boolean(afterSlot.hasValidObservation);
 
   let temporalGapDays: number | undefined;
   let temporalAnomalyWarning: string | undefined;
@@ -462,54 +547,26 @@ export async function buildHistoricalComparison(
     }
   }
 
-  const unavailReasonBefore = !beforeScene
-    ? 'No suitable satellite observation found for this date and AOI.'
-    : isIdentical
-      ? 'Both dates resolved to identical satellite imagery. Genuine multi-temporal comparison unavailable.'
-      : undefined;
-
-  const unavailReasonAfter = !afterScene
-    ? 'No suitable satellite observation found for this date and AOI.'
-    : isIdentical
-      ? 'Both dates resolved to identical satellite imagery. Genuine multi-temporal comparison unavailable.'
-      : undefined;
+  // Subdivide mega-AOIs (>= 2,500 km², e.g., 40,000 km²) and report tile coverage honestly
+  const aoiSubdivision = buildLargeAoiSubdivision(effectiveBbox, beforeDiag.scenes, afterDiag.scenes);
+  const alignmentStatus =
+    hasValidBefore && hasValidAfter
+      ? aoiSubdivision.isSubdivided && aoiSubdivision.jointCoveragePct < 85
+        ? 'PARTIAL'
+        : 'ALIGNED'
+      : 'UNAVAILABLE';
 
   return {
-    locationName: `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? 'E' : 'W'}`,
+    locationName: locationLabel,
     center: { lat, lng },
     zoom: 13,
-    before: {
-      targetDate: cleanBefore,
-      actualAcquisitionDate: beforeScene?.datetime ? beforeScene.datetime.slice(0, 10) : undefined,
-      matchedScene: hasValidBefore ? beforeScene : null,
-      tileUrl: getGibsTileUrl(cleanBefore),
-      hasValidObservation: hasValidBefore,
-      deltaDays: deltaDaysBefore,
-      isOutOfTolerance: deltaDaysBefore != null && deltaDaysBefore > STANDARD_TEMPORAL_TOLERANCE_DAYS,
-      unavailabilityReason: unavailReasonBefore,
-      temporalWarning: deltaDaysBefore && deltaDaysBefore > STANDARD_TEMPORAL_TOLERANCE_DAYS
-        ? `Actual observation is ${deltaDaysBefore}d from target date (exceeds ±${STANDARD_TEMPORAL_TOLERANCE_DAYS}-day standard tolerance). Nearest cloud-free pass.`
-        : deltaDaysBefore && deltaDaysBefore > 14
-          ? `Actual pass is ${deltaDaysBefore}d from target date`
-          : undefined,
-    },
-    after: {
-      targetDate: cleanAfter,
-      actualAcquisitionDate: afterScene?.datetime ? afterScene.datetime.slice(0, 10) : undefined,
-      matchedScene: hasValidAfter ? afterScene : null,
-      tileUrl: getGibsTileUrl(cleanAfter),
-      hasValidObservation: hasValidAfter,
-      deltaDays: deltaDaysAfter,
-      isOutOfTolerance: deltaDaysAfter != null && deltaDaysAfter > STANDARD_TEMPORAL_TOLERANCE_DAYS,
-      unavailabilityReason: unavailReasonAfter,
-      temporalWarning: deltaDaysAfter && deltaDaysAfter > STANDARD_TEMPORAL_TOLERANCE_DAYS
-        ? `Actual observation is ${deltaDaysAfter}d from target date (exceeds ±${STANDARD_TEMPORAL_TOLERANCE_DAYS}-day standard tolerance). Nearest cloud-free pass.`
-        : deltaDaysAfter && deltaDaysAfter > 14
-          ? `Actual pass is ${deltaDaysAfter}d from target date`
-          : undefined,
-    },
+    before: beforeSlot,
+    after: afterSlot,
     temporalGapDays,
     temporalAnomalyWarning,
-    spatialAlignmentStatus: hasValidBefore && hasValidAfter ? 'ALIGNED' : 'UNAVAILABLE',
+    spatialAlignmentStatus: alignmentStatus,
+    aoiAreaKm2,
+    aoiSubdivision,
+    searchConfig: { windowDays, maxCloudCover, minCoveragePct, platform },
   };
 }

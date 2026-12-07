@@ -100,6 +100,8 @@ export async function POST(request: Request) {
       afterObservation = {},
       changeAnalysis = {},
       aiFindings = {},
+      requestedMode,
+      availabilityDiagnostics = null,
     } = body;
 
     const reportId = crypto.randomUUID();
@@ -135,9 +137,45 @@ export async function POST(request: Request) {
       afterObservation.image_path_or_url ||
       null;
 
+    const hasValidBeforeObs = Boolean(
+      beforeInputUrl &&
+      beforeObservation.sceneId &&
+      beforeObservation.sceneId !== 'UNSPECIFIED_BEFORE_SCENE' &&
+      beforeObservation.hasValidObservation !== false
+    );
+    const hasValidAfterObs = Boolean(
+      afterInputUrl &&
+      afterObservation.sceneId &&
+      afterObservation.sceneId !== 'UNSPECIFIED_AFTER_SCENE' &&
+      afterObservation.hasValidObservation !== false
+    );
+
+    const derivedMode: 'AVAILABILITY_REPORT' | 'SINGLE_OBSERVATION_REPORT' | 'FULL_INTELLIGENCE_DOSSIER' =
+      hasValidBeforeObs && hasValidAfterObs
+        ? 'FULL_INTELLIGENCE_DOSSIER'
+        : hasValidBeforeObs || hasValidAfterObs
+          ? 'SINGLE_OBSERVATION_REPORT'
+          : 'AVAILABILITY_REPORT';
+
+    // Section 14 Gate: Reject explicit full dossier request when observations are missing
+    if (requestedMode === 'FULL_INTELLIGENCE_DOSSIER' && derivedMode !== 'FULL_INTELLIGENCE_DOSSIER') {
+      return NextResponse.json(
+        {
+          errorCode: 'REPORT_EVIDENCE_INCOMPLETE',
+          error: 'Full Intelligence Dossier blocked: both historical and comparison satellite observations must be validated before generating change-detection dossiers.',
+          reportMode: derivedMode,
+          hasValidBeforeObs,
+          hasValidAfterObs,
+        },
+        { status: 422 }
+      );
+    }
+
+    const reportMode = requestedMode || derivedMode;
+
     const [resolvedBeforeImg, resolvedAfterImg] = await Promise.all([
-      resolveImageSafely(beforeInputUrl),
-      resolveImageSafely(afterInputUrl),
+      hasValidBeforeObs ? resolveImageSafely(beforeInputUrl) : Promise.resolve(null),
+      hasValidAfterObs ? resolveImageSafely(afterInputUrl) : Promise.resolve(null),
     ]);
 
     const beforeDt = beforeObservation.datetime || beforeObservation.date || null;
@@ -146,13 +184,15 @@ export async function POST(request: Request) {
     const afterPlatform = afterObservation.platform || 'Optical Satellite Sensor (Unspecified)';
 
     let effectiveAnalysis: ReportChangeAnalysis | null =
-      changeAnalysis && Object.keys(changeAnalysis).length > 0 ? { ...changeAnalysis } : null;
+      reportMode === 'FULL_INTELLIGENCE_DOSSIER' && changeAnalysis && Object.keys(changeAnalysis).length > 0
+        ? { ...changeAnalysis }
+        : null;
     const hasCallerMetrics = Boolean(
       effectiveAnalysis?.metrics &&
       finiteNumberOrNull(effectiveAnalysis.total_change_pct ?? effectiveAnalysis.totalChangePct) !== null
     );
 
-    if (!hasCallerMetrics && resolvedBeforeImg && resolvedAfterImg) {
+    if (reportMode === 'FULL_INTELLIGENCE_DOSSIER' && !hasCallerMetrics && resolvedBeforeImg && resolvedAfterImg) {
       try {
         const autoRes = await runServerChangeAnalysis({
           beforePathOrUrl: resolvedBeforeImg,
@@ -212,8 +252,59 @@ export async function POST(request: Request) {
 
     const usedPlatforms = Array.from(new Set([beforePlatform, afterPlatform].filter(Boolean)));
     const analysisExecuted = Boolean(metricsAvailable);
+    const isSarModality =
+      (beforePlatform.toLowerCase().includes('sentinel-1') || beforePlatform.toLowerCase().includes('sar')) &&
+      (afterPlatform.toLowerCase().includes('sentinel-1') || afterPlatform.toLowerCase().includes('sar'));
+    const nirSwirUsed = Boolean(
+      (effectiveAnalysis as Record<string, unknown> | null)?.methodology &&
+      ((effectiveAnalysis as Record<string, Record<string, unknown>>).methodology.nir_swir_bands_used === true)
+    );
+    const defaultMethodology = isSarModality
+      ? {
+          mode: 'Sentinel-1 C-Band SAR (VV/VH Polarimetric Backscatter Metadata)',
+          nir_swir_bands_used: false,
+          sar_rtc_calibrated: false,
+          provenance_badge: 'UNVERIFIED',
+          indices: {
+            vv_backscatter: '10 * log10(gamma0_VV) [requires calibrated RTC/GRD GeoTIFF]',
+            log_ratio_shift: '10 * log10((VV_after + eps) / (VV_before + eps))',
+          },
+        }
+      : nirSwirUsed
+        ? {
+            mode: 'Calibrated Sentinel-2 L2A Multispectral Surface Reflectance (10m/20m COG)',
+            nir_swir_bands_used: true,
+            provenance_badge: 'VERIFIED',
+            indices: {
+              vegetation: 'NDVI = (B08 - B04) / (B08 + B04)',
+              water: 'MNDWI = (B03 - B11) / (B03 + B11)',
+              built_bare: 'NDBI = (B11 - B08) / (B11 + B08)',
+            },
+          }
+        : {
+            mode: 'Visible RGB Multi-Temporal Proxy Analysis (Preview/Composite Raster)',
+            nir_swir_bands_used: false,
+            provenance_badge: 'EXPERIMENTAL',
+            indices: {
+              vegetation_proxy: 'Visible Green-Red Ratio (VGRR) = (G - R) / (G + R + 1e-4)',
+              water_proxy: 'Visible Green-Blue Ratio (VGBR) = (G - B) / (G + B + 1e-4)',
+              brightness_proxy: 'Mean Visible Brightness (Bri) = (R + G + B) / 3',
+            },
+          };
+    const defaultLimitations = isSarModality
+      ? 'Sentinel-1 GRD preview thumbnails are uncalibrated SAR intensity visualizations; quantitative dB water/roughness differencing requires DEM-corrected Sentinel-1 RTC VV/VH GeoTIFFs and must not use optical VGRR/VGBR formulas.'
+      : nirSwirUsed
+        ? 'Calibrated Sentinel-2 L2A spectral indices depend on ESA SCL cloud/shadow masking, BOA offset validation, and hydrological stage consistency between epochs.'
+        : 'Visible RGB spectral proxy ratios (VGRR/VGBR/Brightness) differ from NIR/SWIR indices; alluvial sediment, seasonal phenology, and solar geometry can overlap reflectance shifts.';
+    const defaultDataGateway = isSarModality
+      ? 'AWS Earth Search v1 STAC (Element84 Sentinel-1 GRD) / Microsoft Planetary Computer (Sentinel-1 RTC)'
+      : nirSwirUsed
+        ? 'AWS Earth Search v1 STAC (Element84 Open Public Sentinel-2 L2A COGs)'
+        : 'AWS Earth Search v1 STAC (Element84) / Copernicus Sentinel Optical Previews';
 
     const baseConfig = {
+      report_mode: reportMode,
+      availability_diagnostics: availabilityDiagnostics,
       aoi: {
         name: aoi.name || 'Custom AOI Monitoring Zone',
         region: aoi.region || aoi.focus || 'Earth Observation Grid',
@@ -223,20 +314,29 @@ export async function POST(request: Request) {
         area_km2: resolvedAreaKm2,
         geodesic_bbox_area_km2: computedAreaKm2,
         provider: aoi.provider || 'European Space Agency (ESA) Copernicus Programme',
+        subdivision: aoi.subdivision || null,
       },
       before_observation: {
+        has_valid_observation: hasValidBeforeObs,
         scene_id: beforeObservation.sceneId || beforeObservation.scene_id || 'UNSPECIFIED_BEFORE_SCENE',
+        target_date: beforeObservation.targetDate || beforeDt || 'N/A',
         datetime: beforeDt || 'N/A',
         platform: beforePlatform,
         cloud_cover: finiteNumberOrNull(beforeObservation.cloudCover ?? beforeObservation.cloud_cover),
-        image_path_or_url: resolvedBeforeImg || beforeInputUrl,
+        unavailability_code: beforeObservation.unavailabilityCode || null,
+        unavailability_reason: beforeObservation.unavailabilityReason || null,
+        image_path_or_url: resolvedBeforeImg || (hasValidBeforeObs ? beforeInputUrl : null),
       },
       after_observation: {
+        has_valid_observation: hasValidAfterObs,
         scene_id: afterObservation.sceneId || afterObservation.scene_id || 'UNSPECIFIED_AFTER_SCENE',
+        target_date: afterObservation.targetDate || afterDt || 'N/A',
         datetime: afterDt || 'N/A',
         platform: afterPlatform,
         cloud_cover: finiteNumberOrNull(afterObservation.cloudCover ?? afterObservation.cloud_cover),
-        image_path_or_url: resolvedAfterImg || afterInputUrl,
+        unavailability_code: afterObservation.unavailabilityCode || null,
+        unavailability_reason: afterObservation.unavailabilityReason || null,
+        image_path_or_url: resolvedAfterImg || (hasValidAfterObs ? afterInputUrl : null),
       },
       change_analysis: {
         metrics_available: metricsAvailable,
@@ -252,21 +352,14 @@ export async function POST(request: Request) {
         metrics: normalizedMetrics,
         pixel_accounting: effectiveAnalysis?.pixel_accounting || null,
         gross_vs_net: effectiveAnalysis?.gross_vs_net || null,
-        methodology: effectiveAnalysis?.methodology || {
-          mode: 'Visible RGB Multi-Temporal Proxy Analysis (Preview/Composite Raster)',
-          nir_swir_bands_used: false,
-          indices: {
-            vegetation_proxy: 'Visible Green-Red Ratio (VGRR) = (G - R) / (G + R + 1e-4)',
-            water_proxy: 'Visible Green-Blue Ratio (VGBR) = (G - B) / (G + B + 1e-4)',
-            brightness_proxy: 'Mean Visible Brightness (Bri) = (R + G + B) / 3',
-          },
-        },
+        provenance_badge: (effectiveAnalysis as Record<string, unknown> | null)?.provenance_badge || (defaultMethodology as Record<string, unknown>).provenance_badge,
+        methodology: effectiveAnalysis?.methodology || defaultMethodology,
         heatmap_image_path: heatmapSource,
         summary: effectiveAnalysis?.summary || null,
         findings: findingsList,
         limitations:
           effectiveAnalysis?.limitations ||
-          'Visible RGB spectral proxy ratios (VGRR/VGBR/Brightness) differ from NIR/SWIR indices; alluvial sediment, seasonal phenology, and solar geometry can overlap reflectance shifts.',
+          defaultLimitations,
       },
       ai_findings: {
         executive_summary:
@@ -274,17 +367,17 @@ export async function POST(request: Request) {
           aiFindings.executiveSummary ||
           effectiveAnalysis?.summary ||
           (metricsAvailable
-            ? `Multi-temporal visible-band comparison over ${aoi.name || 'the AOI'} (${resolvedAreaKm2.toFixed(2)} km²) identified spectral differences across ${totalChangePct}% (${changedAreaKm2 ?? 'N/A'} km²) of valid overlapping pixels.`
+            ? `Multi-temporal ${isSarModality ? 'C-band SAR' : nirSwirUsed ? 'calibrated Sentinel-2 L2A multispectral' : 'visible-band proxy'} comparison over ${aoi.name || 'the AOI'} (${resolvedAreaKm2.toFixed(2)} km²) measured shifts across ${totalChangePct}% (${changedAreaKm2 ?? 'N/A'} km²) of valid overlapping pixels.`
             : `Satellite observation dossier generated for ${aoi.name || 'the AOI'}. Quantitative change metrics were unavailable for this request.`),
         implications:
           aiFindings.implications ||
           aiFindings.strategicImplications ||
           (metricsAvailable
-            ? 'Detected shifts reflect visible RGB reflectance changes (VGRR, VGBR, and brightness). Distinction between vegetation stress, seasonal moisture/alluvial change, and built-up disturbance requires multispectral NIR/SWIR bands or local verification.'
+            ? defaultLimitations
             : 'No quantitative interpretation inferred without executed pixel-differencing output.'),
         recommendations:
           aiFindings.recommendations ||
-          'Review both observation scenes alongside full-band NIR/SWIR Level-2A GeoTIFFs or ground-truth records before operational enforcement actions.',
+          'Review both observation scenes alongside native 10m-20m Sentinel-2 Level-2A NIR/SWIR GeoTIFFs or calibrated Sentinel-1 RTC backscatter records before operational actions.',
       },
       provenance: {
         report_id: reportId,
@@ -292,7 +385,7 @@ export async function POST(request: Request) {
         platforms_used: usedPlatforms,
         analysis_executed: analysisExecuted,
         raster_engine: 'ORBINEX Python Engine (NumPy + Pillow; ReportLab PDF)',
-        data_gateway: 'AWS Earth Search v1 STAC (Element84) / Sentinel-2 L2A Cloud-Optimized GeoTIFF previews',
+        data_gateway: defaultDataGateway,
         hashed_payload_scope: 'Canonical JSON of aoi, before_observation, after_observation, normalized change_analysis metrics & metadata (excluding temporary output paths)',
       },
     };

@@ -85,7 +85,7 @@ export class MaxarAdapter implements SatelliteProviderAdapter {
         if (res.ok) {
           const data = await res.json();
           const features = data.features || [];
-          return features.map((feat: any): NormalizedSatelliteObservation => {
+          return features.map((feat: Record<string, any>): NormalizedSatelliteObservation => {
             const props = feat.properties || {};
             const sceneBbox: [number, number, number, number] = feat.bbox || bbox;
             return {
@@ -139,6 +139,8 @@ export class MaxarAdapter implements SatelliteProviderAdapter {
                 estimatedCostUSD: 32.0,
               },
               suitability,
+              commercialState: 'ARCHIVE_RECORD_FOUND',
+              isSyntheticCatalogSpec: false,
             };
           });
         }
@@ -147,7 +149,7 @@ export class MaxarAdapter implements SatelliteProviderAdapter {
       }
     }
 
-    // 2. Metadata Discovery Mode
+    // 2. Unconfigured Commercial Capability Spec (Credentials Missing — NOT a live acquisition record)
     const mockSceneBbox: [number, number, number, number] = [
       bbox[0] - 0.05,
       bbox[1] - 0.05,
@@ -230,6 +232,9 @@ export class MaxarAdapter implements SatelliteProviderAdapter {
           notice: 'Maxar WorldView-3 31cm commercial imagery archive available. Configure MAXAR_API_TOKEN for licensed download.',
         },
         suitability,
+        commercialState: 'ARCHIVE_DISCOVERY_AVAILABLE',
+        isSyntheticCatalogSpec: true,
+        providerStatusReason: 'MAXAR_API_TOKEN is not configured; live Maxar Discovery API search requires partner credentials.',
       },
     ];
   }

@@ -69,7 +69,7 @@ export function EngineSheet({ engine, setEngine, keyValue, setKey, onDone }: {
   };
 
   const known = useMemo(() => info.suggested.map(id => ({ id, name: id })), [info.suggested]);
-  const ready = !info.needsKey || keyValue.length > 0;
+  const ready = !info.needsKey || keyValue.length > 0 || engine.provider === 'groq';
 
   return (
     <section className="px-4 py-4 border-b border-[var(--border-secondary)] flex flex-col gap-4" style={{ background: gold(0.025) }}>
@@ -121,18 +121,9 @@ export function EngineSheet({ engine, setEngine, keyValue, setKey, onDone }: {
               Remember on this device
             </label>
             {engine.provider === 'groq' && !keyValue && (
-              <button
-                type="button"
-                onClick={() => {
-                  const k = process.env.NEXT_PUBLIC_GROQ_API_KEY || '';
-                  setKey(k);
-                  saveKey('groq', k, engine.remember);
-                  setStatus({ kind: 'idle', text: '' });
-                }}
-                className="text-[#00E5FF] hover:underline text-[10px] font-mono ml-auto"
-              >
-                ⚡ Use Pre-Configured Key
-              </button>
+              <span className="text-[#00E5FF] text-[10px] font-mono ml-auto">
+                Server key used when blank
+              </span>
             )}
             <a href={info.keyUrl} target="_blank" rel="noopener noreferrer" className={`${(engine.provider === 'groq' && !keyValue) ? '' : 'ml-auto'} text-[var(--text-secondary)] hover:text-[var(--gold-light)]`}>Get a key ↗</a>
             {keyValue && <button onClick={() => { forgetKey(engine.provider); setKey(''); setModels(null); setListed(false); setStatus({ kind: 'idle', text: '' }); }} className="text-[var(--text-secondary)] hover:text-[var(--alert-red)]">Forget</button>}

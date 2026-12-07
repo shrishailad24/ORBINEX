@@ -74,3 +74,5 @@ scanner_backend_backup.js
 # Python bytecode
 __pycache__/
 *.pyc
+/.venv-geoshift/
+.pytest_cache/

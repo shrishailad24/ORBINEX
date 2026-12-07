@@ -116,7 +116,7 @@ def validate_raster(img, bbox, crs="EPSG:4326"):
 # 3. Common Comparison Grid Resampling & Nodata Preservation
 # =============================================================================
 
-def resample_to_common_grid(img, src_meta, aoi_bbox, grid_size=640):
+def resample_to_common_grid(img, src_meta, aoi_bbox, grid_size=960):
     """
     Warps and resamples the input raster to a canonical common comparison grid over the AOI.
     Maintains nodata transparency (alpha=0) where imagery is unobserved or edge-clipped.
@@ -126,12 +126,12 @@ def resample_to_common_grid(img, src_meta, aoi_bbox, grid_size=640):
     a_min_lng, a_min_lat, a_max_lng, a_max_lat = aoi_bbox
 
     s_w, s_h = img_rgba.size
-    out_w = max(128, min(1024, grid_size))
+    out_w = max(128, min(1280, grid_size))
     a_lng_span = a_max_lng - a_min_lng
     a_lat_span = a_max_lat - a_min_lat
     aspect = a_lng_span / a_lat_span if a_lat_span > 0 else 1.0
     out_h = int(out_w / aspect) if aspect > 0 else out_w
-    out_h = max(128, min(1024, out_h))
+    out_h = max(128, min(1280, out_h))
 
     grid_canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
 
@@ -390,10 +390,19 @@ def co_register_raster_pair(
             x1, x2 = bx * bx_size, (bx + 1) * bx_size
             sub_mask = valid_overlap_mask[y1:y2, x1:x2]
             if np.sum(sub_mask) > (bx_size * by_size * 0.35):
+                sub_b = sig_b[y1:y2, x1:x2]
+                sub_a = sig_a[y1:y2, x1:x2]
+                # Require genuine 2-D corner/edge texture in both axes (avoid 1-D aperture ambiguity & flat blocks)
+                gy_b, gx_b = np.gradient(sub_b)
+                if (
+                    float(np.percentile(np.abs(gx_b[sub_mask]), 95)) <= 1.5
+                    or float(np.percentile(np.abs(gy_b[sub_mask]), 95)) <= 1.5
+                ):
+                    continue
                 sub_dx, sub_dy, sub_conf = compute_phase_correlation(
-                    sig_b[y1:y2, x1:x2], sig_a[y1:y2, x1:x2], sub_mask
+                    sub_b, sub_a, sub_mask
                 )
-                if sub_conf >= 0.08:
+                if sub_conf >= 0.25:
                     diff_x = sub_dx - applied_shift_x
                     diff_y = sub_dy - applied_shift_y
                     sub_residuals_sq.append(diff_x ** 2 + diff_y ** 2)
@@ -509,7 +518,7 @@ def main():
     parser.add_argument("--output-json", help="Path to write alignment metrics JSON")
     parser.add_argument("--output-before-png", help="Path to write aligned Before image")
     parser.add_argument("--output-after-png", help="Path to write aligned After image")
-    parser.add_argument("--grid-size", type=int, default=640, help="Common comparison grid size (pixels)")
+    parser.add_argument("--grid-size", type=int, default=960, help="Common comparison grid size (pixels)")
 
     args = parser.parse_args()
 

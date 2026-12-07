@@ -19,7 +19,21 @@ export async function POST(request: Request) {
 
     if (!beforeUrl || !afterUrl) {
       return NextResponse.json(
-        { error: 'beforeUrl and afterUrl are required' },
+        { errorCode: 'CHANGE_DETECTION_NOT_READY', error: 'Both valid beforeUrl and afterUrl observations are required before change detection.' },
+        { status: 400 }
+      );
+    }
+
+    if (beforeDate && afterDate && Date.parse(afterDate) <= Date.parse(beforeDate)) {
+      return NextResponse.json(
+        { errorCode: 'INVALID_DATE_RANGE', error: 'Comparison date must be strictly later than historical date.' },
+        { status: 400 }
+      );
+    }
+
+    if (beforeUrl === afterUrl) {
+      return NextResponse.json(
+        { errorCode: 'IDENTICAL_OBSERVATIONS', error: 'Before and after asset URLs are identical; genuine temporal comparison blocked.' },
         { status: 400 }
       );
     }

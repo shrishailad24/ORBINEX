@@ -112,7 +112,7 @@ export class PlanetAdapter implements SatelliteProviderAdapter {
         if (res.ok) {
           const data = await res.json();
           const features = data.features || [];
-          return features.map((feat: any): NormalizedSatelliteObservation => {
+          return features.map((feat: Record<string, any>): NormalizedSatelliteObservation => {
             const props = feat.properties || {};
             const sceneBbox: [number, number, number, number] = feat.bbox || bbox;
             return {
@@ -175,6 +175,8 @@ export class PlanetAdapter implements SatelliteProviderAdapter {
                 estimatedCostUSD: 18.0,
               },
               suitability,
+              commercialState: 'ARCHIVE_RECORD_FOUND',
+              isSyntheticCatalogSpec: false,
             };
           });
         }
@@ -183,7 +185,7 @@ export class PlanetAdapter implements SatelliteProviderAdapter {
       }
     }
 
-    // 2. Metadata Discovery Mode
+    // 2. Unconfigured Commercial Capability Spec (Credentials Missing — NOT a live acquisition record)
     const mockSceneBbox: [number, number, number, number] = [
       bbox[0] - 0.04,
       bbox[1] - 0.04,
@@ -266,6 +268,9 @@ export class PlanetAdapter implements SatelliteProviderAdapter {
           notice: 'Planet SkySat 50cm commercial high-resolution imagery available. Configure PLANET_API_KEY for licensed download.',
         },
         suitability,
+        commercialState: 'ARCHIVE_DISCOVERY_AVAILABLE',
+        isSyntheticCatalogSpec: true,
+        providerStatusReason: 'PLANET_API_KEY is not configured; live Planet Data quick-search requires partner API key.',
       },
     ];
   }

@@ -3,8 +3,26 @@
  * Enforces mandatory human-confirmation boundaries and prevents automated billing runaway (RSK-09).
  */
 
-import { calculateVhrQuote, type VhrQuoteRequest, type VhrQuoteResult, VHR_CATALOG } from './vhr-pricing';
+import crypto from 'crypto';
+import fs from 'fs/promises';
+import path from 'path';
+import { calculateVhrQuote, type VhrQuoteResult, VHR_CATALOG } from './vhr-pricing';
 import { isAllowedSatelliteUrl } from './security';
+
+const VHR_AUDIT_PATH = path.resolve(process.cwd(), '.cache', 'orbinex-data', 'vhr_order_authorizations.json');
+
+export interface CommercialAuthorizationAuditRecord {
+  orderId: string;
+  userId: string;
+  aoiBbox?: [number, number, number, number];
+  providerId: string;
+  product: string;
+  estimatedCostUsd: number;
+  currency: 'USD';
+  authorizationTimestamp: string;
+  authorizationScope: string;
+  orderStatus: 'ORDER_PREPARATION_AUTHORIZED' | 'SAFEGUARD_LOCKED';
+}
 
 export interface CommercialOrderRequest {
   providerId: 'airbus-neo' | 'planet-skysat' | 'maxar-worldview';
@@ -215,4 +233,48 @@ export function validateCommercialAssetAuthorization(
     configuredEnvVar: envVar,
     isAllowedUrl: true,
   };
+}
+
+export async function recordCommercialAuthorization(
+  req: CommercialOrderRequest,
+  res: CommercialOrderResponse
+): Promise<CommercialAuthorizationAuditRecord> {
+  const rec: CommercialAuthorizationAuditRecord = {
+    orderId: `vhr-prep-${crypto.randomUUID().slice(0, 12)}`,
+    userId: req.signedByAnalyst || 'local-analyst',
+    aoiBbox: req.bbox,
+    providerId: req.providerId,
+    product: res.quote?.provider.constellation || req.providerId,
+    estimatedCostUsd: res.quote?.totalEstimateUsd || 0,
+    currency: 'USD',
+    authorizationTimestamp: res.safetyInterlock.auditLogTimestamp,
+    authorizationScope: 'QUOTE_AND_ORDER_PREPARATION_ONLY (BILLING_LOCKED)',
+    orderStatus: 'ORDER_PREPARATION_AUTHORIZED',
+  };
+
+  await fs.mkdir(path.dirname(VHR_AUDIT_PATH), { recursive: true });
+  let existing: CommercialAuthorizationAuditRecord[] = [];
+  try {
+    const raw = await fs.readFile(VHR_AUDIT_PATH, 'utf-8');
+    existing = JSON.parse(raw);
+    if (!Array.isArray(existing)) existing = [];
+  } catch {
+    existing = [];
+  }
+  existing.unshift(rec);
+  if (existing.length > 200) existing = existing.slice(0, 200);
+  const tmp = `${VHR_AUDIT_PATH}.tmp_${process.pid}_${Date.now()}`;
+  await fs.writeFile(tmp, JSON.stringify(existing, null, 2), 'utf-8');
+  await fs.rename(tmp, VHR_AUDIT_PATH);
+  return rec;
+}
+
+export async function listCommercialAuthorizations(): Promise<CommercialAuthorizationAuditRecord[]> {
+  try {
+    const raw = await fs.readFile(VHR_AUDIT_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }

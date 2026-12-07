@@ -29,7 +29,7 @@ def download_or_load(path_or_url, temp_dir):
         return dest
     return path_or_url
 
-def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=None, after_date=None):
+def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=None, after_date=None, sensor_family="OPTICAL"):
     # Ensure matching dimensions
     w = min(before_img.width, after_img.width)
     h = min(before_img.height, after_img.height)
@@ -114,28 +114,43 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
             "limitations": "Analysis aborted due to insufficient valid observation overlap across satellite passes."
         }, Image.fromarray(np.zeros((h, w, 4), dtype=np.uint8), mode='RGBA')
 
-    # 1. Vegetation Index Proxy: (G - R) / (G + R + eps)
-    eps = 1e-4
-    b_veg = (b_g - b_r) / (b_g + b_r + eps)
-    a_veg = (a_g - a_r) / (a_g + a_r + eps)
-    d_veg = a_veg - b_veg
-    
-    # 2. Water / Moisture Index Proxy: (G - B) / (G + B + eps)
-    b_wat = (b_g - b_b) / (b_g + b_b + eps)
-    a_wat = (a_g - a_b) / (a_g + a_b + eps)
-    d_wat = a_wat - b_wat
-    
-    # 3. Brightness / Built-up ground disturbance: (R + G + B) / 3
-    b_bri = (b_r + b_g + b_b) / 3.0
-    a_bri = (a_r + a_g + a_b) / 3.0
-    d_bri = a_bri - b_bri
-    
-    # Significant change thresholds
-    veg_loss_mask = valid_mask & ((d_veg < -0.06) | ((d_veg < -0.03) & (d_bri > 12)))
-    veg_gain_mask = valid_mask & (d_veg > 0.07)
-    water_gain_mask = valid_mask & (d_wat > 0.12) & (a_bri < 130)
-    water_loss_mask = valid_mask & (d_wat < -0.12) & (b_bri < 130)
-    urban_expansion_mask = valid_mask & ((d_bri > 18) | (np.abs(d_bri) > 28)) & ~veg_loss_mask
+    is_sar = str(sensor_family or "OPTICAL").strip().upper() == "SAR"
+
+    if is_sar:
+        # Strict Sentinel-1 SAR separation: NEVER apply optical green/red/blue proxies to radar amplitude!
+        b_gray = (b_r + b_g + b_b) / 3.0
+        a_gray = (a_r + a_g + a_b) / 3.0
+        d_amp = a_gray - b_gray
+
+        # SAR structural backscatter gain vs specular water/smoothing decrease
+        urban_expansion_mask = valid_mask & (d_amp > 24.0)
+        water_gain_mask = valid_mask & (d_amp < -24.0)
+        water_loss_mask = np.zeros_like(valid_mask)
+        veg_loss_mask = np.zeros_like(valid_mask)
+        veg_gain_mask = np.zeros_like(valid_mask)
+    else:
+        # 1. Vegetation Index Proxy: (G - R) / (G + R + eps)
+        eps = 1e-4
+        b_veg = (b_g - b_r) / (b_g + b_r + eps)
+        a_veg = (a_g - a_r) / (a_g + a_r + eps)
+        d_veg = a_veg - b_veg
+
+        # 2. Water / Moisture Index Proxy: (G - B) / (G + B + eps)
+        b_wat = (b_g - b_b) / (b_g + b_b + eps)
+        a_wat = (a_g - a_b) / (a_g + a_b + eps)
+        d_wat = a_wat - b_wat
+
+        # 3. Brightness / Built-up ground disturbance: (R + G + B) / 3
+        b_bri = (b_r + b_g + b_b) / 3.0
+        a_bri = (a_r + a_g + a_b) / 3.0
+        d_bri = a_bri - b_bri
+
+        # Significant change thresholds
+        veg_loss_mask = valid_mask & ((d_veg < -0.06) | ((d_veg < -0.03) & (d_bri > 12)))
+        veg_gain_mask = valid_mask & (d_veg > 0.07)
+        water_gain_mask = valid_mask & (d_wat > 0.12) & (a_bri < 130)
+        water_loss_mask = valid_mask & (d_wat < -0.12) & (b_bri < 130)
+        urban_expansion_mask = valid_mask & ((d_bri > 18) | (np.abs(d_bri) > 28)) & ~veg_loss_mask
 
     # Calculate pixel counts and percentages
     veg_loss_count = int(np.sum(veg_loss_mask))
@@ -202,6 +217,44 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
 
     heatmap_img = Image.fromarray(heatmap_rgba, mode='RGBA')
 
+    # Extract georeferenceable normalized bounding boxes [x0, y0, x1, y1] from genuine changed grid cells
+    candidate_change_boxes = []
+    if not is_identical_pass and total_valid_pixels > 0:
+        gx, gy = 8, 8
+        cw = max(1, w // gx)
+        ch = max(1, h // gy)
+        for ry in range(gy):
+            y_start = ry * ch
+            y_end = h if ry == gy - 1 else (ry + 1) * ch
+            for rx in range(gx):
+                x_start = rx * cw
+                x_end = w if rx == gx - 1 else (rx + 1) * cw
+                cell_valid = valid_mask[y_start:y_end, x_start:x_end]
+                v_cnt = int(np.sum(cell_valid))
+                if v_cnt < 10:
+                    continue
+                cell_chg = union_changed_mask[y_start:y_end, x_start:x_end]
+                chg_ratio = float(np.sum(cell_chg)) / float(v_cnt)
+                if chg_ratio >= 0.08:
+                    urb_cnt = int(np.sum(urban_expansion_mask[y_start:y_end, x_start:x_end]))
+                    veg_cnt = int(np.sum(veg_loss_mask[y_start:y_end, x_start:x_end]))
+                    wat_cnt = int(np.sum(water_gain_mask[y_start:y_end, x_start:x_end]))
+                    hint = (
+                        "new_construction_like"
+                        if urb_cnt >= max(veg_cnt, wat_cnt)
+                        else ("vegetation_removal" if veg_cnt >= wat_cnt else "surface_disturbance")
+                    )
+                    candidate_change_boxes.append({
+                        "x0": round(float(x_start) / float(w), 4),
+                        "y0": round(float(y_start) / float(h), 4),
+                        "x1": round(float(x_end) / float(w), 4),
+                        "y1": round(float(y_end) / float(h), 4),
+                        "changeDensity": round(chg_ratio, 4),
+                        "categoryHint": hint,
+                    })
+        candidate_change_boxes.sort(key=lambda b: b["changeDensity"], reverse=True)
+        candidate_change_boxes = candidate_change_boxes[:8]
+
     # Generate Findings Summary
     findings = []
     if is_identical_pass:
@@ -240,8 +293,8 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
 
     summary = "; ".join(findings[:2])
     quality_note = (
-        "Heuristic image-coverage/phenology score (0% on identical or <25% overlap passes; baseline 92 scaled for valid overlap <80% "
-        "and penalized -15 pts when seasonal offset >=4 months). Represents input quality, NOT ground-truth classification accuracy."
+        "Heuristic Input Quality Score (0% on identical or <25% overlap passes; baseline 92 scaled for valid overlap <80% "
+        "and penalized -15 pts when seasonal offset >=4 months). Represents input quality, NOT calibrated probabilities or ground-truth classification accuracy."
     )
 
     return {
@@ -253,6 +306,7 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
         "seasonal_offset_months": seasonal_offset_months,
         "total_change_pct": total_change_pct,
         "changed_area_km2": changed_area_km2,
+        "candidate_change_boxes": candidate_change_boxes,
         "metrics": {
             "vegetation_loss_pct": veg_loss_pct,
             "vegetation_loss_km2": round(veg_loss_pct * total_area_km2 / 100, 2),
@@ -326,20 +380,34 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
             ),
         },
         "methodology": {
-            "mode": "Visible RGB Multi-Temporal Proxy Analysis (Preview/Composite Raster)",
+            "mode": (
+                "Sentinel-1 SAR Backscatter Amplitude Shift (Optical Indices Disabled)"
+                if is_sar
+                else "Visible RGB Multi-Temporal Proxy Analysis (Preview/Composite Raster)"
+            ),
+            "sensor_family": "SAR" if is_sar else "OPTICAL",
             "nir_swir_bands_used": False,
-            "indices": {
-                "vegetation_proxy": "Visible Green-Red Ratio (VGRR) = (G - R) / (G + R + 1e-4)",
-                "water_proxy": "Visible Green-Blue Ratio (VGBR) = (G - B) / (G + B + 1e-4)",
-                "brightness_proxy": "Mean Visible Brightness (Bri) = (R + G + B) / 3",
-            },
+            "indices": (
+                {
+                    "sar_amplitude_increase": "Amplitude delta > +24 DN (potential new rough surface / double-bounce structure)",
+                    "sar_specular_decrease": "Amplitude delta < -24 DN (potential specular surface / standing water)",
+                }
+                if is_sar
+                else {
+                    "vegetation_proxy": "Visible Green-Red Ratio (VGRR) = (G - R) / (G + R + 1e-4)",
+                    "water_proxy": "Visible Green-Blue Ratio (VGBR) = (G - B) / (G + B + 1e-4)",
+                    "brightness_proxy": "Mean Visible Brightness (Bri) = (R + G + B) / 3",
+                }
+            ),
         },
         "summary": summary,
         "findings": findings,
         "confidence_pct": confidence_pct,
         "quality_note": quality_note,
         "limitations": (
-            "Computed from 3-band/RGBA visible optical composites using RGB ratios (VGRR/VGBR/Brightness), NOT NIR/SWIR multispectral bands (B8/B11/B12). "
+            "Computed from Sentinel-1 SAR amplitude renders; radar speckle, incidence angle, and soil moisture affect backscatter. No optical NDVI/NDWI was computed."
+            if is_sar
+            else "Computed from 3-band/RGBA visible optical composites using RGB ratios (VGRR/VGBR/Brightness), NOT NIR/SWIR multispectral bands (B8/B11/B12). "
             "Bright alluvial sandbars, turbidity, glint, and construction share overlapping visible reflectance signatures; field validation or full-band COG analysis is required for causal attribution."
         ),
     }, heatmap_img
@@ -353,6 +421,7 @@ def main():
     parser.add_argument("--area-km2", type=float, default=100.0, help="Total AOI area in km²")
     parser.add_argument("--before-date", required=False, help="Before observation acquisition date")
     parser.add_argument("--after-date", required=False, help="After observation acquisition date")
+    parser.add_argument("--sensor-family", default="OPTICAL", help="Sensor family (OPTICAL or SAR)")
     args = parser.parse_args()
 
     temp_dir = os.path.join(os.path.dirname(os.path.abspath(args.output_json)), ".tmp_analysis")
@@ -366,7 +435,7 @@ def main():
             # Preserve RGBA if present, otherwise RGB
             b_img = b_raw.convert('RGBA') if b_raw.mode in ('RGBA', 'LA') else b_raw.convert('RGB')
             a_img = a_raw.convert('RGBA') if a_raw.mode in ('RGBA', 'LA') else a_raw.convert('RGB')
-            report, heatmap = analyze_changes(b_img, a_img, args.area_km2, args.before_date, args.after_date)
+            report, heatmap = analyze_changes(b_img, a_img, args.area_km2, args.before_date, args.after_date, args.sensor_family)
 
             with open(args.output_json, 'w', encoding='utf-8') as f:
                 json.dump(report, f, indent=2)

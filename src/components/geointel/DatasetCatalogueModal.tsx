@@ -35,6 +35,10 @@ export function DatasetCatalogueModal({ isOpen, onClose, activeAOI }: DatasetCat
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTier, setSelectedTier] = useState<DatasetTier | 'all'>('all');
   const [manifest, setManifest] = useState<AcquiredDatasetManifestEntry[]>([]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [multimodalStates, setMultimodalStates] = useState<Record<string, any>>({});
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [stateCounts, setStateCounts] = useState<Record<string, number> | null>(null);
   const [loadingManifest, setLoadingManifest] = useState(false);
   const [acquiringId, setAcquiringId] = useState<string | null>(null);
   const [acquisitionSuccess, setAcquisitionSuccess] = useState<string | null>(null);
@@ -50,10 +54,22 @@ export function DatasetCatalogueModal({ isOpen, onClose, activeAOI }: DatasetCat
   const loadLocalManifest = async () => {
     setLoadingManifest(true);
     try {
-      const res = await fetch('/api/datasets/manifest');
+      const [res, mmRes] = await Promise.all([
+        fetch('/api/datasets/manifest'),
+        fetch('/api/research/multimodal'),
+      ]);
       if (res.ok) {
         const data = await res.json();
         setManifest(data.manifest || []);
+      }
+      if (mmRes.ok) {
+        const mmData = await mmRes.json();
+        const byId: Record<string, any> = {};
+        for (const item of mmData?.manifest?.datasets || []) {
+          byId[item.dataset_id] = item;
+        }
+        setMultimodalStates(byId);
+        setStateCounts(mmData?.manifest?.state_counts || null);
       }
     } catch (e) {
       console.warn('Failed to load local manifest:', e);
@@ -227,9 +243,13 @@ export function DatasetCatalogueModal({ isOpen, onClose, activeAOI }: DatasetCat
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {filteredDatasets.map((ds) => {
               const isCached = cachedDatasetIds.has(ds.id);
+              const mmEntry = multimodalStates[ds.id];
+              const mmState: string = mmEntry?.acquisition_state || 'DISCOVERED';
               const isCommercial = ds.tier === 'commercial_licensed';
               const isStreaming = ds.tier === 'cloud_streaming';
               const isAcquiring = acquiringId === ds.id;
+              const isReadyOrValidated = mmState === 'READY_FOR_TRAINING' || mmState === 'VALIDATED';
+              const isBlocked = mmState === 'BLOCKED_OR_GATED';
 
               return (
                 <div
@@ -295,11 +315,26 @@ export function DatasetCatalogueModal({ isOpen, onClose, activeAOI }: DatasetCat
                       <span>Docs</span>
                     </a>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap justify-end">
+                      {mmEntry && (
+                        <span
+                          title={mmEntry.blocker_reason || `Samples: ${mmEntry.samples_count || 0}`}
+                          className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                            isReadyOrValidated
+                              ? 'text-emerald-300 bg-emerald-950/50 border-emerald-500/40'
+                              : isBlocked
+                                ? 'text-rose-300 bg-rose-950/50 border-rose-500/40'
+                                : 'text-cyan-300 bg-cyan-950/40 border-cyan-500/30'
+                          }`}
+                        >
+                          {mmState}
+                          {mmEntry.samples_count > 0 ? ` (${mmEntry.samples_count})` : ''}
+                        </span>
+                      )}
                       {isCached && (
                         <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-1 bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-500/30">
                           <CheckCircle2 className="w-3 h-3" />
-                          <span>CACHED</span>
+                          <span>AOI CACHED</span>
                         </span>
                       )}
 
@@ -340,13 +375,21 @@ export function DatasetCatalogueModal({ isOpen, onClose, activeAOI }: DatasetCat
 
         {/* Footer Summary Stats */}
         <div className="px-6 py-3 border-t border-white/10 bg-black/50 flex flex-wrap items-center justify-between text-xs text-slate-400 gap-2">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-4 flex-wrap">
             <span className="flex items-center gap-1.5">
               <HardDrive className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Manifest Cached Files: <b>{manifest.length}</b></span>
+              <span>AOI Envelopes: <b>{manifest.length}</b></span>
             </span>
             <span className="text-slate-600">|</span>
             <span>Total Catalogued: <b>{UNIFIED_DATASET_REGISTRY.length}</b> datasets</span>
+            {stateCounts && (
+              <>
+                <span className="text-slate-600">|</span>
+                <span className="text-emerald-300 font-mono text-[10px]">
+                  Training Ready: <b>{stateCounts.READY_FOR_TRAINING || 0}</b> · Validated: <b>{stateCounts.VALIDATED || 0}</b> · Blocked: <b>{stateCounts.BLOCKED_OR_GATED || 0}</b>
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

@@ -14,6 +14,7 @@ const ALLOWED_IMAGERY_HOSTS = new Set([
   'wayback.maptiles.arcgis.com',
   'services.arcgisonline.com',
   'catalogue.dataspace.copernicus.eu',
+  'stac.dataspace.copernicus.eu',
   'browser.dataspace.copernicus.eu',
   'planetarycomputer.microsoft.com',
   'tiles.rdnt.io',

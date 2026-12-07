@@ -14,6 +14,19 @@ export function getPythonBinary(): string {
   return process.platform === 'win32' ? 'python' : 'python3';
 }
 
+export function getPythonBinaryForAsset(inputUrl: string): string {
+  const isTiff = /\.(tif|tiff)(\?|$)/i.test(inputUrl);
+  if (isTiff) {
+    const venvPy = process.platform === 'win32'
+      ? path.resolve(process.cwd(), '.venv-geoshift', 'Scripts', 'python.exe')
+      : path.resolve(process.cwd(), '.venv-geoshift', 'bin', 'python');
+    if (fs.existsSync(venvPy)) {
+      return venvPy;
+    }
+  }
+  return getPythonBinary();
+}
+
 export interface ProcessSatelliteImageOptions {
   inputUrl: string;
   sceneBbox?: [number, number, number, number] | null;
@@ -71,6 +84,7 @@ function computeCacheKey(opts: ProcessSatelliteImageOptions): string {
     w: opts.targetWidth || 768,
     sceneId: opts.sceneId || '',
     datetime: opts.datetime ? opts.datetime.split('T')[0] : '',
+    renderVer: 'v2-sharp-lum-stretch',
   });
   return crypto.createHash('sha256').update(payload).digest('hex');
 }
@@ -136,7 +150,7 @@ export async function processSatelliteAsset(
   }
 
   return new Promise<ProcessedSatelliteResult>((resolve, reject) => {
-    const pythonBin = getPythonBinary();
+    const pythonBin = getPythonBinaryForAsset(opts.inputUrl);
     const proc = spawn(pythonBin, args, { timeout: 35000 });
 
     let stderr = '';

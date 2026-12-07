@@ -25,6 +25,7 @@ import { getDhubriPilotAoi } from '@/lib/gee/dhubri-pilot';
 import { calculateGeodesicArea } from '@/lib/satellite/providers/small-area-evaluator';
 import type { SharedAoi } from '@/lib/gee/aoi-manager';
 import { Cesium3DViewer } from './Cesium3DViewer';
+import { GeoShiftResearchModal } from './GeoShiftResearchModal';
 
 export type GeeUiState = 'checking' | 'unavailable_credentials' | 'idle' | 'loading' | 'empty' | 'error' | 'ready';
 
@@ -187,6 +188,7 @@ export function GeeIntelligencePanel({
   const [layerVisible, setLayerVisible] = useState(true);
   const [layerOpacity, setLayerOpacity] = useState(0.75);
   const [show3DViewer, setShow3DViewer] = useState(true);
+  const [showResearchModal, setShowResearchModal] = useState(false);
 
   const selectedSaved = savedAois.find((a) => a.aoiId === selectedAoiId);
   const effectiveBbox: [number, number, number, number] =
@@ -529,6 +531,13 @@ export function GeeIntelligencePanel({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowResearchModal(true)}
+              className="px-2.5 py-1 rounded bg-[#00E5FF]/15 hover:bg-[#00E5FF]/25 border border-[#00E5FF]/40 text-[#00E5FF] text-[9px] font-bold"
+            >
+              GeoShiftNet Lab
+            </button>
             <button
               type="button"
               onClick={fetchGeeHealth}
@@ -922,6 +931,12 @@ export function GeeIntelligencePanel({
           </div>
         </div>
       </div>
+      <GeoShiftResearchModal
+        isOpen={showResearchModal}
+        onClose={() => setShowResearchModal(false)}
+        activeAoiName={effectiveName}
+        activeAreaKm2={selectedSaved?.areaKm2 || dhubriPilot.areaKm2}
+      />
     </div>
   );
 }

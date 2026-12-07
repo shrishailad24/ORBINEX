@@ -84,7 +84,7 @@ export async function alignRasterPair(
     fs.mkdirSync(cacheDir, { recursive: true });
   }
 
-  const queryKey = `${req.beforePath}_${req.afterPath}_${req.aoiBbox.join(',')}_${req.beforeSensor}_${req.afterSensor}`;
+  const queryKey = `v2_960_${req.beforePath}_${req.afterPath}_${req.aoiBbox.join(',')}_${req.beforeSensor}_${req.afterSensor}`;
   const hash = crypto.createHash('sha256').update(queryKey).digest('hex').slice(0, 16);
 
   const outBeforePng = path.join(cacheDir, `aligned_before_${hash}.png`);

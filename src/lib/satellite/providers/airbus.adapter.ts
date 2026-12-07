@@ -97,11 +97,11 @@ export class AirbusOneAtlasAdapter implements SatelliteProviderAdapter {
         if (res.ok) {
           const data = await res.json();
           const records = data.features || [];
-          return records.map((rec: any): NormalizedSatelliteObservation => {
-            const props = rec.properties || {};
-            const sceneBbox: [number, number, number, number] = rec.bbox || bbox;
+          return records.map((rec: Record<string, unknown>): NormalizedSatelliteObservation => {
+            const props = (rec.properties || {}) as Record<string, any>;
+            const sceneBbox = (rec.bbox || bbox) as [number, number, number, number];
             return {
-              id: rec.id || `PNEO_${props.acquisitionDate || targetDate}`,
+              id: (rec.id as string) || `PNEO_${props.acquisitionDate || targetDate}`,
               providerId: this.id,
               providerName: 'Airbus OneAtlas',
               satellite: 'Pléiades Neo',
@@ -116,7 +116,7 @@ export class AirbusOneAtlasAdapter implements SatelliteProviderAdapter {
               bands: ['PAN (30cm)', 'Blue (1.2m)', 'Green (1.2m)', 'Red (1.2m)', 'RedEdge (1.2m)', 'NIR (1.2m)'],
               productLevel: 'Primary (Ortho)',
               bbox: sceneBbox,
-              footprint: rec.geometry,
+              footprint: rec.geometry as NormalizedSatelliteObservation['footprint'],
               aoiIntersectionPercent: calculateBboxIntersection(bbox!, sceneBbox),
               thumbnailUrl: props._links?.thumbnail?.href || '',
               visualUrl: props._links?.quicklook?.href || '',
@@ -169,6 +169,8 @@ export class AirbusOneAtlasAdapter implements SatelliteProviderAdapter {
                 estimatedCostUSD: 25.0, // Standard archive tile min order
               },
               suitability,
+              commercialState: 'ARCHIVE_RECORD_FOUND',
+              isSyntheticCatalogSpec: false,
             };
           });
         }
@@ -177,7 +179,7 @@ export class AirbusOneAtlasAdapter implements SatelliteProviderAdapter {
       }
     }
 
-    // 2. Metadata Discovery Mode (Unconfigured or Archive Catalogue Spec)
+    // 2. Unconfigured Commercial Capability Spec (Credentials Missing — NOT a live acquisition record)
     // Exposes verified constellation capability and acquisition specs without incurring billing runaway
     const mockSceneBbox: [number, number, number, number] = [
       bbox[0] - 0.05,
@@ -269,6 +271,9 @@ export class AirbusOneAtlasAdapter implements SatelliteProviderAdapter {
           notice: 'Airbus Pléiades Neo 30cm commercial VHR archive available. Configure AIRBUS_API_KEY for licensed download.',
         },
         suitability,
+        commercialState: 'ARCHIVE_DISCOVERY_AVAILABLE',
+        isSyntheticCatalogSpec: true,
+        providerStatusReason: 'AIRBUS_API_KEY is not configured; live OneAtlas archive records cannot be queried without partner credentials.',
       },
     ];
   }

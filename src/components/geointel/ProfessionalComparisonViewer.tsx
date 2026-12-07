@@ -481,6 +481,7 @@ export default function ProfessionalComparisonViewer({
             <div className="absolute inset-0 w-full h-full overflow-hidden">
               {afterImageUrl ? (
                 <img
+                  key={`swipe-after-${afterImageUrl}`}
                   src={afterImageUrl}
                   alt="Contemporary Satellite Observation"
                   onLoad={handleImageLoad}
@@ -503,6 +504,7 @@ export default function ProfessionalComparisonViewer({
             >
               {beforeImageUrl ? (
                 <img
+                  key={`swipe-before-${beforeImageUrl}`}
                   src={beforeImageUrl}
                   alt="Historical Satellite Observation"
                   onLoad={handleImageLoad}
@@ -559,10 +561,11 @@ export default function ProfessionalComparisonViewer({
               style={!isFullscreen ? { aspectRatio: String(imageAspect) } : undefined}
             >
               <div className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-black/85 text-cyan-300 font-mono text-[8.5px] font-bold border border-cyan-500/40">
-                HISTORICAL: {beforeScene?.datetime ? beforeScene.datetime.slice(0, 10) : 'Before'} ({beforeSpec.nativeGsdMeters}m)
+                HISTORICAL: {beforeScene?.datetime ? beforeScene.datetime.slice(0, 10) : 'Before'} ({/\.tiff?(\?|&|$)/i.test(beforeImageUrl) ? `${beforeSpec.nativeGsdMeters}m COG` : 'Overview Preview'})
               </div>
               {beforeImageUrl ? (
                 <img
+                  key={`sbs-before-${beforeImageUrl}`}
                   src={beforeImageUrl}
                   alt="Before Scene"
                   onLoad={handleImageLoad}
@@ -583,10 +586,11 @@ export default function ProfessionalComparisonViewer({
               style={!isFullscreen ? { aspectRatio: String(imageAspect) } : undefined}
             >
               <div className="absolute top-2 right-2 z-10 px-2 py-0.5 rounded bg-black/85 text-[#00E5FF] font-mono text-[8.5px] font-bold border border-[#00E5FF]/40">
-                CONTEMPORARY: {afterScene?.datetime ? afterScene.datetime.slice(0, 10) : 'After'} ({afterSpec.nativeGsdMeters}m)
+                CONTEMPORARY: {afterScene?.datetime ? afterScene.datetime.slice(0, 10) : 'After'} ({/\.tiff?(\?|&|$)/i.test(afterImageUrl) ? `${afterSpec.nativeGsdMeters}m COG` : 'Overview Preview'})
               </div>
               {afterImageUrl ? (
                 <img
+                  key={`sbs-after-${afterImageUrl}`}
                   src={afterImageUrl}
                   alt="After Scene"
                   onLoad={handleImageLoad}
@@ -610,6 +614,7 @@ export default function ProfessionalComparisonViewer({
             <div className="absolute inset-0 w-full h-full overflow-hidden">
               {beforeImageUrl ? (
                 <img
+                  key={`ovl-before-${beforeImageUrl}`}
                   src={beforeImageUrl}
                   alt="Historical Baseline"
                   onLoad={handleImageLoad}
@@ -633,6 +638,7 @@ export default function ProfessionalComparisonViewer({
             >
               {afterImageUrl ? (
                 <img
+                  key={`ovl-after-${afterImageUrl}`}
                   src={afterImageUrl}
                   alt="Contemporary Layer"
                   onLoad={handleImageLoad}
