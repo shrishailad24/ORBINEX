@@ -19,6 +19,7 @@ export type MongoFailureCategory =
   | 'UNKNOWN';
 
 const CIRCUIT_COOLDOWN_MS = 30_000;
+const TRANSIENT_COOLDOWN_MS = 5_000;
 const MAX_CONNECT_RETRIES = 2;
 
 const globalForMongo = globalThis as unknown as {
@@ -176,9 +177,11 @@ export async function getMongoClient(): Promise<MongoClient> {
         }
       }
       const safeMsg = sanitizeMongoErrorMessage(lastErr instanceof Error ? lastErr.message : String(lastErr));
+      const cat = classifyMongoFailure(safeMsg);
       globalForMongo.orbinexMongoLastError = safeMsg;
-      globalForMongo.orbinexMongoLastCategory = classifyMongoFailure(safeMsg);
-      globalForMongo.orbinexMongoCircuitOpenUntil = Date.now() + CIRCUIT_COOLDOWN_MS;
+      globalForMongo.orbinexMongoLastCategory = cat;
+      globalForMongo.orbinexMongoCircuitOpenUntil =
+        Date.now() + (isTransientMongoError(safeMsg) ? TRANSIENT_COOLDOWN_MS : CIRCUIT_COOLDOWN_MS);
       throw lastErr;
     })().finally(() => {
       globalForMongo.orbinexMongoPromise = undefined;

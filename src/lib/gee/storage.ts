@@ -47,6 +47,7 @@ export async function withFileLock<T>(targetPath: string, task: () => Promise<T>
 /**
  * Writes content to a temporary sibling file and atomically renames it into place,
  * preventing partial/corrupt JSON files on interrupted writes.
+ * Retries transient Windows EPERM/EBUSY/EACCES rename locks briefly.
  */
 export async function atomicWriteFile(filePath: string, content: string): Promise<void> {
   const resolved = path.resolve(filePath);
@@ -58,7 +59,20 @@ export async function atomicWriteFile(filePath: string, content: string): Promis
   );
   try {
     await fs.writeFile(tmpPath, content, 'utf-8');
-    await fs.rename(tmpPath, resolved);
+    const maxAttempts = 5;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await fs.rename(tmpPath, resolved);
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        const isTransientWinLock = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+        if (!isTransientWinLock || attempt === maxAttempts) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, 25 * Math.pow(2, attempt - 1)));
+      }
+    }
   } catch (err) {
     await fs.unlink(tmpPath).catch(() => undefined);
     throw err;

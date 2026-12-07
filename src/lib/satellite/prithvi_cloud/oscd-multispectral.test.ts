@@ -74,10 +74,33 @@ describe('ORBINEX AI-08B1 & AI-08B3 — Authentic Multispectral OSCD Data & Pret
     expect(pre.radiometric_scaling).toBe('DN / 10000.0');
   });
 
-  it('7. Executes Python manifest validation script with 100% exit code 0', () => {
+  it('7. Executes Python manifest validation script when OSCD dataset is installed (skips if absent)', (ctx) => {
+    const oscdDir = path.resolve(process.cwd(), 'data', 'oscd_multispectral');
+    const hasDataset = fs.existsSync(oscdDir) && fs.readdirSync(oscdDir).length > 0;
+    if (!hasDataset) {
+      ctx.skip();
+      return;
+    }
     const scriptPath = path.join(__dirname, 'validate_multispectral_manifest.py');
     const output = execSync(`python "${scriptPath}"`, { encoding: 'utf-8' });
     expect(output).toContain('ALL MULTISPECTRAL MANIFEST CHECKS PASSED SUCCESSFULLY');
+  });
+
+  it('7b. Strictly rejects missing OSCD ground-truth files on disk (Gate 6)', () => {
+    const oscdDir = path.resolve(process.cwd(), 'data', 'oscd_multispectral');
+    const hasDataset = fs.existsSync(oscdDir) && fs.readdirSync(oscdDir).length > 0;
+    if (hasDataset) return;
+    const scriptPath = path.join(__dirname, 'validate_multispectral_manifest.py');
+    let failed = false;
+    let stderr = '';
+    try {
+      execSync(`python "${scriptPath}"`, { encoding: 'utf-8', stdio: 'pipe' });
+    } catch (err: unknown) {
+      failed = true;
+      stderr = (err as { stderr?: string })?.stderr || String(err);
+    }
+    expect(failed).toBe(true);
+    expect(stderr).toContain('Gate 6 failed');
   });
 
   it('8. Verifies exact ground-truth physical change counts (AI-08B2 & AI-08B3 reconciliation)', () => {

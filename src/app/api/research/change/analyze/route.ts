@@ -9,6 +9,6 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;
   const areaKm2 = Math.max(0.01, Math.min(2500, Number(body.areaKm2) || 398.34));
   const seed = Math.max(0, Math.min(999999, Math.trunc(Number(body.seed) || 42)));
-  const res = await runResearchWorker('change_analyze', { areaKm2, seed }, 30_000);
+  const res = await runResearchWorker('change_analyze', { areaKm2, seed }, 60_000);
   return NextResponse.json(res, { status: httpStatusForResearchResult(res) });
 }

@@ -44,6 +44,7 @@ import type {
 import {
   buildGlobalEvidenceAssessment,
 } from '@/lib/landwatch/global-evidence';
+import { landwatchFetchJson } from '@/lib/landwatch/client-fetch';
 import {
   mapFirebaseAuthError,
   resendLandWatchEmailVerification,
@@ -348,48 +349,70 @@ export function LandWatchModal({
   }, [selectedProperty?.propertyId]);
 
   const loadDashboard = useCallback(async () => {
-    try {
-      const res = await fetch('/api/customers/dashboard', { cache: 'no-store' });
-      if (res.status === 401) {
-        setCustomer(null);
-        return;
+    const res = await landwatchFetchJson<{
+      ok?: boolean;
+      customer?: PublicCustomerProfile | null;
+      storage?: StorageBadge;
+      summary?: DashboardSummaryCounts;
+      properties?: LandWatchProperty[];
+      archivedProperties?: LandWatchProperty[];
+      alerts?: LandWatchAlert[];
+      documents?: LandWatchDocument[];
+      notifications?: LandWatchNotification[];
+      auditLogs?: LandWatchAuditLog[];
+      error?: string;
+    }>('/api/customers/dashboard', { cache: 'no-store' }, 25_000);
+
+    if (res.status === 401) {
+      setCustomer(null);
+      return;
+    }
+    if (res.ok && res.data?.ok) {
+      const data = res.data;
+      setCustomer(data.customer ?? null);
+      setStorage(data.storage || null);
+      setDashboardSummary(data.summary || null);
+      setProperties(data.properties || []);
+      setArchivedProperties(data.archivedProperties || []);
+      setAlertsList(Array.isArray(data.alerts) ? data.alerts : []);
+      setDocumentsList(Array.isArray(data.documents) ? data.documents : []);
+      setNotificationsList(Array.isArray(data.notifications) ? data.notifications : []);
+      setAuditLogsList(Array.isArray(data.auditLogs) ? data.auditLogs : []);
+      setAlertsCount(Array.isArray(data.alerts) ? data.alerts.length : 0);
+      if (!selectedPropertyId && data.properties?.[0]?.propertyId) {
+        setSelectedPropertyId(data.properties[0].propertyId);
       }
-      const data = await res.json();
-      if (res.ok && data.ok) {
-        setCustomer(data.customer);
-        setStorage(data.storage || null);
-        setDashboardSummary(data.summary || null);
-        setProperties(data.properties || []);
-        setArchivedProperties(data.archivedProperties || []);
-        setAlertsList(Array.isArray(data.alerts) ? data.alerts : []);
-        setDocumentsList(Array.isArray(data.documents) ? data.documents : []);
-        setNotificationsList(Array.isArray(data.notifications) ? data.notifications : []);
-        setAuditLogsList(Array.isArray(data.auditLogs) ? data.auditLogs : []);
-        setAlertsCount(Array.isArray(data.alerts) ? data.alerts.length : 0);
-        if (!selectedPropertyId && data.properties?.[0]?.propertyId) {
-          setSelectedPropertyId(data.properties[0].propertyId);
-        }
-      } else {
-        setStatusMsg({ kind: 'err', text: data.error || 'Could not load LandWatch dashboard.' });
-      }
-    } catch (err) {
-      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : 'Network error loading LandWatch dashboard.' });
+      setStatusMsg((prev) => (prev?.kind === 'err' && /backend|reach|timed out|failed to fetch/i.test(prev.text) ? null : prev));
+    } else {
+      setStatusMsg({
+        kind: 'err',
+        text: res.error || 'Could not load LandWatch dashboard. Please retry.',
+      });
     }
   }, [selectedPropertyId]);
 
   const loadPropertyDetails = useCallback(async (propId: string) => {
-    try {
-      const res = await fetch(`/api/properties/${propId}/observations`, { cache: 'no-store' });
-      const data = await res.json();
-      if (res.ok && data.ok) {
-        setObservations(data.observations || []);
-        setJobs(data.jobs || []);
-        if (data.storage) setStorage(data.storage);
-      } else {
-        setStatusMsg({ kind: 'err', text: data.error || 'Failed to load property observation history.' });
-      }
-    } catch (err) {
-      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : 'Network error loading property observations.' });
+    const res = await landwatchFetchJson<{
+      ok?: boolean;
+      observations?: LandWatchObservation[];
+      jobs?: LandWatchProcessingJob[];
+      storage?: StorageBadge;
+      error?: string;
+    }>(`/api/properties/${propId}/observations`, { cache: 'no-store' }, 25_000);
+
+    if (res.status === 401) {
+      setCustomer(null);
+      return;
+    }
+    if (res.ok && res.data?.ok) {
+      setObservations(res.data.observations || []);
+      setJobs(res.data.jobs || []);
+      if (res.data.storage) setStorage(res.data.storage);
+    } else {
+      setStatusMsg({
+        kind: 'err',
+        text: res.error || 'Could not load property observation history.',
+      });
     }
   }, []);
 
@@ -407,12 +430,33 @@ export function LandWatchModal({
 
   useEffect(() => {
     if (!isOpen || !selectedPropertyId) return;
-    const hasActiveJob = jobs.some((j) => j.status === 'queued' || j.status === 'running');
-    if (!hasActiveJob) return;
-    const timer = setInterval(() => {
-      void loadPropertyDetails(selectedPropertyId);
-      void loadDashboard();
-    }, 2500);
+    const runningJob = jobs.find((j) => j.status === 'queued' || j.status === 'running');
+    if (!runningJob) return;
+    const timer = setInterval(async () => {
+      const jobRes = await landwatchFetchJson<{
+        ok?: boolean;
+        job?: LandWatchProcessingJob;
+        observation?: LandWatchObservation | null;
+      }>(`/api/properties/${selectedPropertyId}/jobs/${runningJob.jobId}`, { cache: 'no-store' }, 15_000);
+      if (jobRes.ok && jobRes.data?.job) {
+        const updatedJob = jobRes.data.job;
+        setJobs((prev) => prev.map((j) => (j.jobId === updatedJob.jobId ? updatedJob : j)));
+        if (jobRes.data.observation) {
+          const updatedObs = jobRes.data.observation;
+          setObservations((prev) => {
+            const exists = prev.some((o) => o.observationId === updatedObs.observationId);
+            return exists
+              ? prev.map((o) => (o.observationId === updatedObs.observationId ? updatedObs : o))
+              : [updatedObs, ...prev];
+          });
+        }
+        if (updatedJob.status === 'completed' || updatedJob.status === 'failed' || updatedJob.status === 'cancelled') {
+          await Promise.all([loadPropertyDetails(selectedPropertyId), loadDashboard()]);
+        }
+      } else {
+        await loadPropertyDetails(selectedPropertyId);
+      }
+    }, 1500);
     return () => clearInterval(timer);
   }, [isOpen, selectedPropertyId, jobs, loadPropertyDetails, loadDashboard]);
 
@@ -429,6 +473,7 @@ export function LandWatchModal({
     setObservations([]);
     setJobs([]);
     setSelectedPropertyId(null);
+    setStatusMsg(null);
   };
 
   const handleResendVerification = async () => {
@@ -688,8 +733,7 @@ export function LandWatchModal({
     setBusy(true);
     setStatusMsg(null);
     try {
-      // Persist latest sensor, cloud threshold, and monitoring focus first
-      await fetch(`/api/properties/${selectedProperty.propertyId}/monitoring`, {
+      const cfgRes = await landwatchFetchJson(`/api/properties/${selectedProperty.propertyId}/monitoring`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -699,8 +743,20 @@ export function LandWatchModal({
           enabled: true,
         }),
       });
+      if (!cfgRes.ok && cfgRes.status === 401) {
+        setCustomer(null);
+        setStatusMsg({ kind: 'err', text: cfgRes.error || 'Session expired. Sign in again to run monitoring.' });
+        return;
+      }
 
-      const res = await fetch(`/api/properties/${selectedProperty.propertyId}/observations`, {
+      const res = await landwatchFetchJson<{
+        ok?: boolean;
+        observation?: LandWatchObservation;
+        job?: LandWatchProcessingJob;
+        deduplicatedJob?: boolean;
+        error?: string;
+        remediation?: string;
+      }>(`/api/properties/${selectedProperty.propertyId}/observations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -710,24 +766,34 @@ export function LandWatchModal({
           allowCustomDateReanalysis: true,
           allowConditionalScreening: true,
         }),
-      });
-      const data = await res.json();
-      const obs: LandWatchObservation | undefined = data.observation;
+      }, 55_000);
+      const data = res.data;
+      const obs: LandWatchObservation | undefined = data?.observation;
       if (obs) {
-        const isWarn = obs.lifecycleStatus === 'IMAGE_UNSUITABLE' || obs.lifecycleStatus === 'PROVIDER_FAILURE';
+        const isWarn =
+          obs.lifecycleStatus === 'IMAGE_UNSUITABLE' ||
+          obs.lifecycleStatus === 'PROVIDER_FAILURE' ||
+          obs.lifecycleStatus === 'NO_NEW_IMAGE' ||
+          obs.lifecycleStatus === 'INCONCLUSIVE';
         setStatusMsg({
           kind: isWarn ? 'err' : 'ok',
-          text: data.deduplicatedJob
+          text: data?.deduplicatedJob
             ? `Existing analysis job (${data.job?.jobId}) is already running for this date pair.`
-            : `${plainLifecycleHeading(obs)}: ${obs.plainSummary || obs.lifecycleDescription}`,
+            : `${plainLifecycleHeading(obs)}: ${obs.errorDetail || obs.plainSummary || obs.lifecycleDescription}`,
         });
       } else if (!res.ok) {
-        setStatusMsg({ kind: 'err', text: data.error || 'Land analysis request failed.' });
+        setStatusMsg({
+          kind: 'err',
+          text: res.error || data?.error || 'Unable to start land analysis check. Please retry.',
+        });
       }
       await loadDashboard();
       await loadPropertyDetails(selectedProperty.propertyId);
     } catch (err) {
-      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : 'Monitoring check failed' });
+      setStatusMsg({
+        kind: 'err',
+        text: err instanceof Error && err.message !== 'Failed to fetch' ? err.message : 'Monitoring service temporarily unreachable. Retry in a moment.',
+      });
     } finally {
       setBusy(false);
     }
@@ -956,6 +1022,7 @@ export function LandWatchModal({
                   selectedProperty={selectedProperty}
                   onSelectProperty={(pid) => setSelectedPropertyId(pid)}
                   observations={observations}
+                  jobs={jobs}
                   alerts={alertsList}
                   documents={documentsList}
                   notifications={notificationsList}

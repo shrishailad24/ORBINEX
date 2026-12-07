@@ -18,23 +18,31 @@ import { searchPlaces } from '@/lib/geosearch';
 export interface CesiumViewerModeInfo {
   mode: 'google_photorealistic_3d' | 'open_globe_fallback';
   hasGoogleTilesKey: boolean;
+  hasCesiumIonToken: boolean;
   setupMessage: string | null;
   attributionNotice: string;
   policyNotice: string;
 }
 
-export function getCesiumViewerMode(rawKey?: string): CesiumViewerModeInfo {
+export function getCesiumViewerMode(rawKey?: string, rawIonToken?: string): CesiumViewerModeInfo {
   const cleanKey = (rawKey ?? '').trim();
+  const cleanIon = (rawIonToken ?? '').trim();
   const hasGoogleTilesKey = cleanKey.length > 0;
+  const hasCesiumIonToken = cleanIon.length > 0;
+  const missingParts: string[] = [];
+  if (!hasGoogleTilesKey) missingParts.push('NEXT_PUBLIC_GOOGLE_MAPS_TILE_API_KEY');
+  if (!hasCesiumIonToken) missingParts.push('NEXT_PUBLIC_CESIUM_ION_TOKEN');
   return {
     mode: hasGoogleTilesKey ? 'google_photorealistic_3d' : 'open_globe_fallback',
     hasGoogleTilesKey,
-    setupMessage: hasGoogleTilesKey
-      ? null
-      : 'NEXT_PUBLIC_GOOGLE_MAPS_TILE_API_KEY is not configured. Showing open 3D globe fallback with full camera navigation & AOI overlay. Enable Google Map Tiles API and set a referrer-restricted key to stream Photorealistic 3D Tiles.',
+    hasCesiumIonToken,
+    setupMessage:
+      missingParts.length === 0
+        ? null
+        : `${missingParts.join(' and ')} ${missingParts.length === 1 ? 'is' : 'are'} not configured. Showing OpenStreetMap 3D globe fallback with full camera navigation & AOI overlay. Configure Google Map Tiles API key (HTTP-referrer restricted) and/or NEXT_PUBLIC_CESIUM_ION_TOKEN in .env.local for Photorealistic 3D Tiles and authenticated Cesium ion terrain.`,
     attributionNotice: hasGoogleTilesKey
       ? 'Map data © Google • Google Maps Platform Photorealistic 3D Tiles'
-      : 'Open Basemap (CARTO / OSM) • CesiumJS WebGL Globe Fallback',
+      : 'OpenStreetMap Contributors • CesiumJS WebGL Globe Fallback',
     policyNotice:
       'Visualization Only: Google Photorealistic 3D Tiles are restricted to visual exploration and must NEVER be used as input for quantitative change detection or AI model training.',
   };
@@ -45,6 +53,7 @@ interface Cesium3DViewerProps {
   bbox: [number, number, number, number];
   center: { lat: number; lng: number };
   apiKeyOverride?: string;
+  cesiumIonTokenOverride?: string;
   overlayTileUrl?: string | null;
   overlayOpacity?: number;
   overlayVisible?: boolean;
@@ -65,6 +74,7 @@ export function Cesium3DViewer({
   bbox,
   center,
   apiKeyOverride,
+  cesiumIonTokenOverride,
   overlayTileUrl,
   overlayOpacity = 0.75,
   overlayVisible = true,
@@ -92,7 +102,8 @@ export function Cesium3DViewer({
   const [searching, setSearching] = useState(false);
 
   const apiKey = apiKeyOverride ?? process.env.NEXT_PUBLIC_GOOGLE_MAPS_TILE_API_KEY ?? '';
-  const modeInfo = getCesiumViewerMode(apiKey);
+  const ionToken = cesiumIonTokenOverride ?? process.env.NEXT_PUBLIC_CESIUM_ION_TOKEN ?? '';
+  const modeInfo = getCesiumViewerMode(apiKey, ionToken);
 
   const flyToAoi = (pitchDeg = -45) => {
     const viewer = viewerRef.current;
@@ -187,6 +198,11 @@ export function Cesium3DViewer({
         if (cancelled || !containerRef.current || !window.Cesium) return;
         const Cesium = window.Cesium;
 
+        // Only apply Cesium ion token when explicitly configured; never strip Cesium's default watermark when unset
+        if (modeInfo.hasCesiumIonToken && Cesium.Ion) {
+          Cesium.Ion.defaultAccessToken = ionToken.trim();
+        }
+
         const viewer = new Cesium.Viewer(containerRef.current, {
           animation: false,
           timeline: false,
@@ -201,9 +217,8 @@ export function Cesium3DViewer({
           baseLayer: modeInfo.hasGoogleTilesKey
             ? false
             : new Cesium.ImageryLayer(
-                new Cesium.UrlTemplateImageryProvider({
-                  url: 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-                  credit: 'CARTO Dark Matter',
+                new Cesium.OpenStreetMapImageryProvider({
+                  url: 'https://tile.openstreetmap.org/',
                 }),
               ),
         });
@@ -221,9 +236,8 @@ export function Cesium3DViewer({
             console.warn('[ORBINEX][Cesium3D] Google Photorealistic 3D Tiles load failed, retaining globe fallback:', tileErr);
             viewer.scene.globe.show = true;
             viewer.imageryLayers.addImageryProvider(
-              new Cesium.UrlTemplateImageryProvider({
-                url: 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-                credit: 'CARTO Dark Matter (Fallback)',
+              new Cesium.OpenStreetMapImageryProvider({
+                url: 'https://tile.openstreetmap.org/',
               }),
             );
           }
@@ -307,9 +321,9 @@ export function Cesium3DViewer({
       }
       viewerRef.current = null;
     };
-    // Re-initialize only when AOI coordinates or API key change meaningfully
+    // Re-initialize only when AOI coordinates, Maps key, or Ion token change meaningfully
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bbox[0], bbox[1], bbox[2], bbox[3], apiKey]);
+  }, [bbox[0], bbox[1], bbox[2], bbox[3], apiKey, ionToken]);
 
   // Keep AOI polygon toggle synced
   useEffect(() => {
@@ -364,6 +378,15 @@ export function Cesium3DViewer({
             }`}
           >
             {modeInfo.hasGoogleTilesKey ? 'GOOGLE 3D TILES ACTIVE' : 'OPEN 3D GLOBE FALLBACK'}
+          </span>
+          <span
+            className={`px-1.5 py-0.5 rounded text-[8px] font-bold border ${
+              modeInfo.hasCesiumIonToken
+                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                : 'bg-slate-800 text-slate-300 border-white/15'
+            }`}
+          >
+            {modeInfo.hasCesiumIonToken ? 'CESIUM ION ACTIVE' : 'CESIUM ION TOKEN UNSET'}
           </span>
         </div>
 

@@ -40,7 +40,7 @@ describe('ORBINEX /api/research/spark/* & /api/research/geoshift/* Security & Co
     expect(body.spark?.pyspark_version).toBe('3.5.5');
     expect(body.spark?.available).toBe(true);
     expect(body.lake_artifacts).toBeDefined();
-  });
+  }, 60_000);
 
   it('fails closed (401) for unauthenticated callers and spoofed role headers across Spark endpoints', async () => {
     const spoofed = { 'Content-Type': 'application/json', 'x-orbinex-role': 'admin', 'x-real-ip': '203.0.113.81' };

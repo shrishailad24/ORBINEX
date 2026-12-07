@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -9,9 +9,11 @@ import {
   CheckCircle2,
   Compass,
   Download,
+  Eye,
   FileText,
   FileUp,
   History,
+  Layers,
   LayoutDashboard,
   Lock,
   MapPin,
@@ -23,6 +25,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type {
   DocumentCategory,
@@ -31,10 +34,17 @@ import type {
   LandWatchDocument,
   LandWatchNotification,
   LandWatchObservation,
+  LandWatchProcessingJob,
   LandWatchProperty,
   MonitoringCadence,
   PublicCustomerProfile,
 } from '@/lib/landwatch/types';
+import {
+  describeMonitoringObservationIssue,
+  landwatchFetchJson,
+  MONITORING_STAGE_ORDER,
+} from '@/lib/landwatch/client-fetch';
+import { validateMonitoringDateRequest } from '@/lib/landwatch/monitoring-validation';
 import { LANDWATCH_ALERT_LEGAL_NOTICE, LANDWATCH_OWNERSHIP_DOCUMENT_DISCLAIMER } from '@/lib/landwatch/types';
 import { PropertyRegistrationWizard } from './PropertyRegistrationWizard';
 import { AlertDetailsPanel } from './AlertDetailsPanel';
@@ -77,6 +87,7 @@ interface PersonalProtectionWorkspaceProps {
   selectedProperty: LandWatchProperty | null;
   onSelectProperty: (propertyId: string) => void;
   observations: LandWatchObservation[];
+  jobs?: LandWatchProcessingJob[];
   alerts: Array<LandWatchAlert & { propertyName?: string }>;
   documents: LandWatchDocument[];
   notifications: LandWatchNotification[];
@@ -121,6 +132,7 @@ export function PersonalProtectionWorkspace({
   selectedProperty,
   onSelectProperty,
   observations,
+  jobs = [],
   alerts,
   documents,
   notifications,
@@ -148,7 +160,28 @@ export function PersonalProtectionWorkspace({
   // Quick manual compare dates inside Property Details / Land History
   const [histBeforeDate, setHistBeforeDate] = useState('2024-01-15');
   const [histAfterDate, setHistAfterDate] = useState('2025-02-01');
+  const [checkWindowDays, setCheckWindowDays] = useState<number>(45);
+  const [checkSensor, setCheckSensor] = useState<'Sentinel-2' | 'Sentinel-1'>(
+    selectedProperty?.monitoringConfig.preferredSensor === 'Sentinel-1' ? 'Sentinel-1' : 'Sentinel-2',
+  );
   const [checkBusy, setCheckBusy] = useState(false);
+  const [checkErrorBanner, setCheckErrorBanner] = useState<{
+    code: string;
+    title: string;
+    message: string;
+    remediation: string;
+    retryable: boolean;
+  } | null>(null);
+  const [viewerMode, setViewerMode] = useState<'swipe' | 'side_by_side'>('swipe');
+  const [swipeSplitPct, setSwipeSplitPct] = useState<number>(50);
+  const [showHeatmapOverlay, setShowHeatmapOverlay] = useState<boolean>(true);
+  const [showBoundaryOverlay, setShowBoundaryOverlay] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (!selectedProperty) return;
+    setCheckSensor(selectedProperty.monitoringConfig.preferredSensor === 'Sentinel-1' ? 'Sentinel-1' : 'Sentinel-2');
+    setCheckErrorBanner(null);
+  }, [selectedProperty?.propertyId]);
 
   // Document upload form inside Property Documents section
   const [docPropId, setDocPropId] = useState<string>(selectedProperty?.propertyId || properties[0]?.propertyId || '');
@@ -207,54 +240,160 @@ export function PersonalProtectionWorkspace({
     onChangeSection('alert_details');
   };
 
+  const activePropJob = useMemo(
+    () =>
+      selectedProperty
+        ? jobs.find(
+            (j) =>
+              j.propertyId === selectedProperty.propertyId &&
+              (j.status === 'queued' || j.status === 'running'),
+          ) || null
+        : null,
+    [jobs, selectedProperty],
+  );
+
+  const latestPropObs = useMemo(
+    () =>
+      selectedProperty
+        ? observations.find((o) => o.propertyId === selectedProperty.propertyId) || observations[0] || null
+        : null,
+    [observations, selectedProperty],
+  );
+
+  const latestPropJob = useMemo(
+    () =>
+      selectedProperty
+        ? jobs.find((j) => j.propertyId === selectedProperty.propertyId) || null
+        : null,
+    [jobs, selectedProperty],
+  );
+
   const handleRunSweep = async (forceAll: boolean) => {
     setSweepBusy(true);
     setActionMsg(null);
-    try {
-      const res = await fetch('/api/monitor/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ forceAll }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || 'Sweep failed.');
+    const res = await landwatchFetchJson<{
+      ok?: boolean;
+      checkedCount?: number;
+      skippedNotDueCount?: number;
+      error?: string;
+    }>('/api/monitor/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceAll }),
+    });
+    if (res.ok && res.data?.ok) {
       setActionMsg({
         ok: true,
-        text: `Monitoring sweep executed: ${data.checkedCount} checked, ${data.skippedNotDueCount} not yet due.`,
+        text: `Monitoring sweep executed: ${res.data.checkedCount ?? 0} checked, ${res.data.skippedNotDueCount ?? 0} not yet due.`,
       });
       await onRefreshAll();
-    } catch (err) {
-      setActionMsg({ ok: false, text: err instanceof Error ? err.message : 'Monitoring sweep failed.' });
-    } finally {
-      setSweepBusy(false);
+    } else {
+      setActionMsg({ ok: false, text: res.error || 'Monitoring sweep failed. Please retry.' });
     }
+    setSweepBusy(false);
   };
 
-  const handleManualPropertyCheck = async (prop: LandWatchProperty) => {
+  const handleManualPropertyCheck = async (
+    prop: LandWatchProperty,
+    overrides?: { sensor?: 'Sentinel-2' | 'Sentinel-1'; windowDays?: number },
+  ) => {
+    if (checkBusy || activePropJob) {
+      setActionMsg({
+        ok: false,
+        text: `A monitoring check is already running for "${prop.name}". Waiting for background stages to finish.`,
+      });
+      return;
+    }
+
+    const sensorToUse = overrides?.sensor || checkSensor;
+    const windowToUse = overrides?.windowDays || checkWindowDays;
+    const dateCheck = validateMonitoringDateRequest({
+      beforeDate: histBeforeDate,
+      afterDate: histAfterDate,
+      windowDays: windowToUse,
+      preferredSensor: sensorToUse,
+    });
+    if (!dateCheck.valid) {
+      setCheckErrorBanner({
+        code: dateCheck.code || 'INVALID_DATE_RANGE',
+        title: 'Invalid Date Selection',
+        message: dateCheck.error || 'Please choose valid Before and After dates.',
+        remediation: dateCheck.remediation || 'Set After Target Date later than Before Target Date.',
+        retryable: false,
+      });
+      setActionMsg({ ok: false, text: dateCheck.error || 'Invalid target date selection.' });
+      return;
+    }
+
     setCheckBusy(true);
     setActionMsg(null);
-    try {
-      const res = await fetch(`/api/properties/${prop.propertyId}/monitoring`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          runCheck: true,
-          beforeDate: histBeforeDate,
-          afterDate: histAfterDate,
-          windowDays: 45,
-        }),
+    setCheckErrorBanner(null);
+
+    const res = await landwatchFetchJson<{
+      ok?: boolean;
+      code?: string;
+      error?: string;
+      remediation?: string;
+      observation?: LandWatchObservation;
+      job?: LandWatchProcessingJob | null;
+      deduplicatedJob?: boolean;
+    }>(`/api/properties/${prop.propertyId}/monitoring`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        runCheck: true,
+        preferredSensor: sensorToUse,
+        beforeDate: dateCheck.params?.beforeDate,
+        afterDate: dateCheck.params?.afterDate,
+        windowDays: dateCheck.params?.windowDays ?? windowToUse,
+      }),
+    }, 55_000);
+
+    setCheckBusy(false);
+
+    if (!res.ok || !res.data) {
+      setCheckErrorBanner({
+        code: res.code || 'BACKEND_UNAVAILABLE',
+        title:
+          res.code === 'AUTH_FAILED'
+            ? 'Authentication Required'
+            : res.code === 'PROVIDER_UNAVAILABLE'
+              ? 'Satellite Provider Unavailable'
+              : res.code === 'INVALID_DATE_RANGE' || res.code === 'INVALID_BOUNDARY'
+                ? 'Invalid Boundary or Dates'
+                : 'Monitoring Check Could Not Complete',
+        message: res.error || 'Unable to execute monitoring check.',
+        remediation: res.remediation || 'Verify your inputs and connection, then click Retry Check.',
+        retryable: res.code !== 'INVALID_DATE_RANGE' && res.code !== 'INVALID_BOUNDARY',
       });
-      const data = await res.json();
-      setActionMsg({
-        ok: res.ok,
-        text: data.observation?.lifecycleDescription || data.error || 'Check queued.',
-      });
+      setActionMsg({ ok: false, text: res.error || 'Monitoring check could not be completed.' });
       await onRefreshAll();
-    } catch (err) {
-      setActionMsg({ ok: false, text: err instanceof Error ? err.message : 'Monitoring check failed.' });
-    } finally {
-      setCheckBusy(false);
+      return;
     }
+
+    const obs = res.data.observation;
+    const issue = describeMonitoringObservationIssue(obs, res.data.job);
+    if (issue) {
+      setCheckErrorBanner({
+        code: issue.code,
+        title: issue.title,
+        message: issue.message,
+        remediation: issue.remediation,
+        retryable: true,
+      });
+      setActionMsg({ ok: false, text: issue.message });
+    } else if (res.data.deduplicatedJob) {
+      setActionMsg({
+        ok: true,
+        text: `Monitoring job ${res.data.job?.jobId} is already in progress for this scene pair. Live progress updates below.`,
+      });
+    } else {
+      setActionMsg({
+        ok: true,
+        text: obs?.lifecycleDescription || 'Monitoring job queued. Live stages will update automatically.',
+      });
+    }
+    await onRefreshAll();
   };
 
   const handleUploadVaultDoc = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -285,8 +424,9 @@ export function PersonalProtectionWorkspace({
     if (!selectedProperty) return;
     setSettingsBusy(true);
     setActionMsg(null);
-    try {
-      const res = await fetch(`/api/properties/${selectedProperty.propertyId}/monitoring`, {
+    const res = await landwatchFetchJson<{ ok?: boolean; error?: string }>(
+      `/api/properties/${selectedProperty.propertyId}/monitoring`,
+      {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -306,16 +446,15 @@ export function PersonalProtectionWorkspace({
             whatsappE164: cfgWaPhone || null,
           },
         }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not update settings.');
+      },
+    );
+    if (res.ok && res.data?.ok) {
       setActionMsg({ ok: true, text: `Monitoring & notification settings saved for "${selectedProperty.name}".` });
       await onRefreshAll();
-    } catch (err) {
-      setActionMsg({ ok: false, text: err instanceof Error ? err.message : 'Settings update failed.' });
-    } finally {
-      setSettingsBusy(false);
+    } else {
+      setActionMsg({ ok: false, text: res.error || 'Settings update failed. Please retry.' });
     }
+    setSettingsBusy(false);
   };
 
   const handleNotificationAction = async (notificationId: string, action: 'mark_read' | 'retry') => {
@@ -711,36 +850,542 @@ export function PersonalProtectionWorkspace({
               </div>
             </div>
 
+            {/* Monitoring Schedule Bar */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10.5px]">
+              <div className="p-2 rounded bg-black/40 border border-white/10">
+                <span className="text-slate-400">Last Monitoring Check: </span>
+                <span className="text-white font-semibold">
+                  {selectedProperty.monitoringConfig.lastCheckedAt
+                    ? selectedProperty.monitoringConfig.lastCheckedAt.slice(0, 16).replace('T', ' ')
+                    : 'Not run yet'}
+                </span>
+              </div>
+              <div className="p-2 rounded bg-black/40 border border-white/10">
+                <span className="text-slate-400">Last Confirmed Pass: </span>
+                <span className="text-cyan-200 font-semibold">
+                  {selectedProperty.latestAcquisitionAt
+                    ? selectedProperty.latestAcquisitionAt.slice(0, 10)
+                    : latestPropObs?.acquisitionDate?.slice(0, 10) || 'None'}
+                </span>
+              </div>
+              <div className="p-2 rounded bg-black/40 border border-white/10">
+                <span className="text-slate-400">Next Scheduled Check: </span>
+                <span className="text-emerald-300 font-semibold">
+                  {selectedProperty.nextScheduledCheckAt
+                    ? selectedProperty.nextScheduledCheckAt.slice(0, 10)
+                    : 'Manual / Paused'}
+                </span>
+              </div>
+            </div>
+
             {/* Run direct monitoring pair check */}
-            <div className="p-3 rounded bg-white/5 border border-white/10 flex flex-wrap items-end gap-2">
+            <div className="p-3 rounded bg-white/5 border border-white/10 flex flex-wrap items-end gap-2.5">
               <div>
-                <label className="text-[10px] text-slate-400 block">Before Target Date</label>
+                <label className="text-[10px] text-slate-400 block mb-0.5">Before Target Date</label>
                 <input
                   type="date"
                   value={histBeforeDate}
                   onChange={(e) => setHistBeforeDate(e.target.value)}
-                  className="px-2 py-1 rounded bg-black/60 border border-white/15 text-white text-xs"
+                  className="px-2 py-1.5 rounded bg-black/60 border border-white/15 text-white text-xs"
                 />
               </div>
               <div>
-                <label className="text-[10px] text-slate-400 block">After Target Date</label>
+                <label className="text-[10px] text-slate-400 block mb-0.5">After Target Date</label>
                 <input
                   type="date"
                   value={histAfterDate}
                   onChange={(e) => setHistAfterDate(e.target.value)}
-                  className="px-2 py-1 rounded bg-black/60 border border-white/15 text-white text-xs"
+                  className="px-2 py-1.5 rounded bg-black/60 border border-white/15 text-white text-xs"
                 />
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-400 block mb-0.5">Search Window</label>
+                <select
+                  value={checkWindowDays}
+                  onChange={(e) => setCheckWindowDays(Number(e.target.value))}
+                  className="px-2 py-1.5 rounded bg-black/60 border border-white/15 text-white text-xs"
+                >
+                  <option value={30}>±30 days</option>
+                  <option value={45}>±45 days</option>
+                  <option value={60}>±60 days</option>
+                  <option value={90}>±90 days</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-400 block mb-0.5">Sensor</label>
+                <select
+                  value={checkSensor}
+                  onChange={(e) => setCheckSensor(e.target.value as 'Sentinel-2' | 'Sentinel-1')}
+                  className="px-2 py-1.5 rounded bg-black/60 border border-white/15 text-white text-xs"
+                >
+                  <option value="Sentinel-2">Sentinel-2 Optical (10m)</option>
+                  <option value="Sentinel-1">Sentinel-1 SAR (All-Weather)</option>
+                </select>
               </div>
               <button
                 type="button"
-                disabled={checkBusy}
+                disabled={checkBusy || Boolean(activePropJob)}
                 onClick={() => void handleManualPropertyCheck(selectedProperty)}
-                className="px-3.5 py-1.5 rounded bg-emerald-400 hover:bg-emerald-300 text-black font-bold text-xs flex items-center gap-1.5"
+                className="px-3.5 py-1.5 rounded bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 disabled:cursor-not-allowed text-black font-bold text-xs flex items-center gap-1.5"
               >
                 <Play className="w-3.5 h-3.5" />
-                <span>{checkBusy ? 'Running Check...' : 'Run Satellite Monitoring Check'}</span>
+                <span>
+                  {checkBusy
+                    ? 'Starting Check...'
+                    : activePropJob
+                      ? `Monitoring Running (${activePropJob.progressPct ?? 20}%)`
+                      : 'Run Satellite Monitoring Check'}
+                </span>
               </button>
             </div>
+
+            {/* Live Stage Progress Stepper */}
+            {(checkBusy || activePropJob) && (() => {
+              const curStage = activePropJob?.stage || 'checking_availability';
+              const curPct = activePropJob?.progressPct ?? (checkBusy ? 15 : 22);
+              const curLabel =
+                activePropJob?.stageLabel ||
+                'Checking satellite catalog availability and validating property footprint...';
+              const activeIdx = MONITORING_STAGE_ORDER.findIndex((s) => s.key === curStage);
+              return (
+                <div
+                  data-testid="landwatch-monitoring-progress"
+                  className="p-3 rounded-lg bg-cyan-950/30 border border-cyan-500/40 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-2 font-bold text-[#00E5FF]">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Satellite Monitoring In Progress</span>
+                      {activePropJob && (
+                        <span className="font-mono text-[10px] text-cyan-200/80">({activePropJob.jobId})</span>
+                      )}
+                    </div>
+                    <span className="font-mono font-bold text-cyan-200">{curPct}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-black/60 overflow-hidden border border-white/10">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#00E5FF] to-emerald-400 transition-all duration-500"
+                      style={{ width: `${Math.min(100, Math.max(8, curPct))}%` }}
+                    />
+                  </div>
+                  <div className="text-[11px] text-slate-200">{curLabel}</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px]">
+                    {MONITORING_STAGE_ORDER.map((st, idx) => {
+                      const done =
+                        (activePropJob?.stagesCompleted || []).includes(st.key as never) ||
+                        (activeIdx >= 0 && idx < activeIdx);
+                      const isCurrent = idx === activeIdx || (!activePropJob && idx === 1);
+                      return (
+                        <div
+                          key={st.key}
+                          className={`px-2 py-1 rounded border flex items-center gap-1 ${
+                            done
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                              : isCurrent
+                                ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100 font-semibold'
+                                : 'bg-black/40 border-white/10 text-slate-400'
+                          }`}
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-current" />
+                          <span className="truncate">{st.label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Actionable Structured Error / Issue Card */}
+            {(() => {
+              const obsIssue = !activePropJob && !checkBusy ? describeMonitoringObservationIssue(latestPropObs, latestPropJob) : null;
+              const banner = checkErrorBanner || (obsIssue ? { ...obsIssue, retryable: true } : null);
+              if (!banner) return null;
+              const isCloud = banner.code === 'CLOUD_COVER_TOO_HIGH';
+              const isNoImg = banner.code === 'NO_IMAGERY_FOUND';
+              return (
+                <div
+                  data-testid="landwatch-monitoring-error"
+                  className={`p-3 rounded-lg border space-y-2 ${
+                    banner.code === 'CLOUD_COVER_TOO_HIGH' || banner.code === 'NO_IMAGERY_FOUND' || banner.code === 'UNSUITABLE_RESOLUTION'
+                      ? 'bg-amber-950/35 border-amber-500/40 text-amber-100'
+                      : 'bg-rose-950/40 border-rose-500/45 text-rose-100'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-xs">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>{banner.title}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-black/40 font-mono text-[9.5px]">{banner.code}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(isCloud || isNoImg) && checkSensor !== 'Sentinel-1' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCheckSensor('Sentinel-1');
+                            void handleManualPropertyCheck(selectedProperty, { sensor: 'Sentinel-1', windowDays: 60 });
+                          }}
+                          className="px-2.5 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-100 text-[10.5px] font-semibold"
+                        >
+                          Switch to All-Weather Sentinel-1 SAR
+                        </button>
+                      )}
+                      {isNoImg && checkWindowDays < 90 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCheckWindowDays(90);
+                            void handleManualPropertyCheck(selectedProperty, { windowDays: 90 });
+                          }}
+                          className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-100 text-[10.5px] font-semibold"
+                        >
+                          Expand Window (±90d)
+                        </button>
+                      )}
+                      {banner.retryable && (
+                        <button
+                          type="button"
+                          onClick={() => void handleManualPropertyCheck(selectedProperty)}
+                          className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 text-white text-[10.5px] font-bold flex items-center gap-1"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Retry Check</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-[11px]">{banner.message}</p>
+                  <p className="text-[10.5px] opacity-85">
+                    <strong>Recommended next step:</strong> {banner.remediation}
+                  </p>
+                </div>
+              );
+            })()}
+
+            {/* Latest Completed / Visual Satellite Result & Comparison Viewer */}
+            {latestPropObs && (latestPropObs.beforeImageUrl || latestPropObs.afterImageUrl || latestPropObs.lifecycleStatus === 'ANALYSIS_COMPLETE' || latestPropObs.lifecycleStatus === 'POSSIBLE_CHANGE') && (() => {
+              const beforeSrc = latestPropObs.alignedBeforeUrl || latestPropObs.beforeImageUrl;
+              const afterSrc = latestPropObs.alignedAfterUrl || latestPropObs.afterImageUrl;
+              const heatSrc = latestPropObs.heatmapUrl || null;
+              const changedM2 = latestPropObs.changeSummary?.changedAreaM2 ?? 0;
+              const changedPct = latestPropObs.changeSummary?.changedPct ?? 0;
+              const changedHa = Number((changedM2 / 10_000).toFixed(4));
+              const changedAcres = Number((changedM2 / 4046.8564224).toFixed(4));
+              const ring = selectedProperty.geometry?.coordinates?.[0];
+              const minLng = ring ? Math.min(...ring.map((p) => p[0])) : 0;
+              const maxLng = ring ? Math.max(...ring.map((p) => p[0])) : 1;
+              const minLat = ring ? Math.min(...ring.map((p) => p[1])) : 0;
+              const maxLat = ring ? Math.max(...ring.map((p) => p[1])) : 1;
+              const polyPts = ring
+                ? ring
+                    .map(([lng, lat]) => {
+                      const x = 10 + ((lng - minLng) / Math.max(1e-7, maxLng - minLng)) * 80;
+                      const y = 90 - ((lat - minLat) / Math.max(1e-7, maxLat - minLat)) * 80;
+                      return `${x.toFixed(1)},${y.toFixed(1)}`;
+                    })
+                    .join(' ')
+                : '';
+
+              return (
+                <div
+                  data-testid="landwatch-monitoring-result"
+                  className="p-3 rounded-xl bg-white/[0.03] border border-white/15 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            latestPropObs.lifecycleStatus === 'POSSIBLE_CHANGE'
+                              ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                              : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                          }`}
+                        >
+                          {latestPropObs.lifecycleStatus === 'POSSIBLE_CHANGE'
+                            ? 'POSSIBLE CHANGE DETECTED'
+                            : latestPropObs.lifecycleStatus === 'ANALYSIS_COMPLETE'
+                              ? 'VERIFIED — NO SIGNIFICANT CHANGE'
+                              : latestPropObs.lifecycleStatus}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 text-[10px] font-semibold">
+                          {latestPropObs.sensor} • {latestPropObs.gsdMeters ?? 10}m GSD
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-black/50 border border-white/10 text-slate-300 text-[10px]">
+                          Alignment: {latestPropObs.coRegistrationStatus}
+                          {typeof latestPropObs.qualityIndicators?.rmsePixels === 'number'
+                            ? ` (RMSE ${latestPropObs.qualityIndicators.rmsePixels.toFixed(2)} px)`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-200 font-medium">
+                        {latestPropObs.plainSummary || latestPropObs.lifecycleDescription}
+                      </div>
+                    </div>
+
+                    {latestPropObs.alertId && (
+                      <button
+                        type="button"
+                        onClick={() => openAlertDetail(latestPropObs.alertId!)}
+                        className="px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-black font-bold text-[10.5px]"
+                      >
+                        Inspect Alert Evidence →
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Scientific Telemetry Row */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10.5px]">
+                    <div className="p-2 rounded bg-black/50 border border-white/10">
+                      <div className="text-slate-400">Before Acquisition</div>
+                      <div className="text-white font-bold">
+                        {latestPropObs.previousAcquisitionDate?.slice(0, 10) || 'N/A'}
+                      </div>
+                      <div className="text-[9.5px] text-slate-400 truncate">{latestPropObs.beforeSceneId || '—'}</div>
+                    </div>
+                    <div className="p-2 rounded bg-black/50 border border-white/10">
+                      <div className="text-slate-400">After Acquisition</div>
+                      <div className="text-white font-bold">
+                        {latestPropObs.acquisitionDate?.slice(0, 10) || 'N/A'}
+                      </div>
+                      <div className="text-[9.5px] text-slate-400 truncate">
+                        {latestPropObs.sceneId || '—'} • Cloud {latestPropObs.cloudCoverPct !== null ? `${latestPropObs.cloudCoverPct.toFixed(1)}%` : 'N/A'}
+                      </div>
+                    </div>
+                    <div className="p-2 rounded bg-black/50 border border-white/10">
+                      <div className="text-slate-400">Affected Area</div>
+                      <div className="text-white font-bold">
+                        {changedM2.toLocaleString()} m² ({changedPct.toFixed(1)}%)
+                      </div>
+                      <div className="text-[9.5px] text-slate-400">
+                        {changedHa} ha • {changedAcres} acres
+                      </div>
+                    </div>
+                    <div className="p-2 rounded bg-black/50 border border-white/10">
+                      <div className="text-slate-400">Confidence &amp; Tier</div>
+                      <div className="text-emerald-300 font-bold">
+                        {latestPropObs.confidence !== null ? `${Math.round(latestPropObs.confidence * 100)}%` : 'N/A'}
+                      </div>
+                      <div className="text-[9.5px] text-slate-400">
+                        {latestPropObs.suitabilityDetails.reliabilityTier.replace(/_/g, ' ')}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Interactive Before/After Imagery + Swipe / Side-by-Side + Change Overlay */}
+                  {beforeSrc && afterSrc && (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setViewerMode('swipe')}
+                            className={`px-2.5 py-1 rounded border flex items-center gap-1 ${
+                              viewerMode === 'swipe'
+                                ? 'bg-[#00E5FF]/20 border-[#00E5FF] text-[#00E5FF] font-bold'
+                                : 'bg-black/40 border-white/15 text-slate-300'
+                            }`}
+                          >
+                            <SlidersHorizontal className="w-3 h-3" />
+                            <span>Swipe Compare</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setViewerMode('side_by_side')}
+                            className={`px-2.5 py-1 rounded border flex items-center gap-1 ${
+                              viewerMode === 'side_by_side'
+                                ? 'bg-[#00E5FF]/20 border-[#00E5FF] text-[#00E5FF] font-bold'
+                                : 'bg-black/40 border-white/15 text-slate-300'
+                            }`}
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Side-by-Side</span>
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="flex items-center gap-1 cursor-pointer text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={showBoundaryOverlay}
+                              onChange={(e) => setShowBoundaryOverlay(e.target.checked)}
+                              className="accent-[#00E5FF]"
+                            />
+                            <span>Boundary Overlay</span>
+                          </label>
+                          {heatSrc && (
+                            <label className="flex items-center gap-1 cursor-pointer text-slate-300">
+                              <input
+                                type="checkbox"
+                                checked={showHeatmapOverlay}
+                                onChange={(e) => setShowHeatmapOverlay(e.target.checked)}
+                                className="accent-amber-400"
+                              />
+                              <Layers className="w-3 h-3 text-amber-300" />
+                              <span>Change Mask</span>
+                            </label>
+                          )}
+                        </div>
+                      </div>
+
+                      {viewerMode === 'swipe' ? (
+                        <div className="space-y-1.5">
+                          <div className="relative w-full h-64 sm:h-72 rounded-lg overflow-hidden border border-white/15 bg-black select-none">
+                            <img
+                              src={afterSrc}
+                              alt="After satellite acquisition"
+                              className="absolute inset-0 w-full h-full object-cover"
+                            />
+                            {showHeatmapOverlay && heatSrc && (
+                              <img
+                                src={heatSrc}
+                                alt="Detected change mask overlay"
+                                className="absolute inset-0 w-full h-full object-cover opacity-55 mix-blend-screen pointer-events-none"
+                              />
+                            )}
+                            <div
+                              className="absolute inset-0 overflow-hidden"
+                              style={{ clipPath: `inset(0 ${100 - swipeSplitPct}% 0 0)` }}
+                            >
+                              <img
+                                src={beforeSrc}
+                                alt="Before satellite acquisition"
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            {showBoundaryOverlay && polyPts && (
+                              <svg
+                                viewBox="0 0 100 100"
+                                preserveAspectRatio="none"
+                                className="absolute inset-0 w-full h-full pointer-events-none"
+                              >
+                                <polygon
+                                  points={polyPts}
+                                  fill="none"
+                                  stroke="#00E5FF"
+                                  strokeWidth="1.2"
+                                  strokeDasharray="2 1.5"
+                                />
+                              </svg>
+                            )}
+                            <div
+                              className="absolute top-0 bottom-0 w-0.5 bg-[#00E5FF] shadow-[0_0_8px_#00E5FF] pointer-events-none"
+                              style={{ left: `${swipeSplitPct}%` }}
+                            />
+                            <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-white font-semibold">
+                              BEFORE: {latestPropObs.previousAcquisitionDate?.slice(0, 10) || 'Baseline'}
+                            </span>
+                            <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-emerald-300 font-semibold">
+                              AFTER: {latestPropObs.acquisitionDate?.slice(0, 10) || 'Latest'}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={5}
+                            max={95}
+                            value={swipeSplitPct}
+                            aria-label="Satellite before and after swipe slider"
+                            onChange={(e) => setSwipeSplitPct(Number(e.target.value))}
+                            className="w-full accent-[#00E5FF] cursor-ew-resize"
+                          />
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="relative h-56 rounded-lg overflow-hidden border border-white/15 bg-black">
+                            <img src={beforeSrc} alt="Before satellite acquisition" className="w-full h-full object-cover" />
+                            {showBoundaryOverlay && polyPts && (
+                              <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
+                                <polygon points={polyPts} fill="none" stroke="#00E5FF" strokeWidth="1.2" strokeDasharray="2 1.5" />
+                              </svg>
+                            )}
+                            <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-white font-semibold">
+                              BEFORE ({latestPropObs.previousAcquisitionDate?.slice(0, 10) || 'Baseline'})
+                            </span>
+                          </div>
+                          <div className="relative h-56 rounded-lg overflow-hidden border border-white/15 bg-black">
+                            <img src={afterSrc} alt="After satellite acquisition" className="w-full h-full object-cover" />
+                            {showHeatmapOverlay && heatSrc && (
+                              <img src={heatSrc} alt="Change mask" className="absolute inset-0 w-full h-full object-cover opacity-55 mix-blend-screen pointer-events-none" />
+                            )}
+                            {showBoundaryOverlay && polyPts && (
+                              <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
+                                <polygon points={polyPts} fill="none" stroke="#00E5FF" strokeWidth="1.2" strokeDasharray="2 1.5" />
+                              </svg>
+                            )}
+                            <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-emerald-300 font-semibold">
+                              AFTER ({latestPropObs.acquisitionDate?.slice(0, 10) || 'Latest'})
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Change Breakdown & Limitations */}
+                  {latestPropObs.changeBreakdown && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
+                      <div className="p-2 rounded bg-black/40 border border-white/10">
+                        <span className="text-slate-400">Vegetation Loss: </span>
+                        <span className="text-rose-300 font-bold">{latestPropObs.changeBreakdown.vegetationLossPct ?? 0}%</span>
+                      </div>
+                      <div className="p-2 rounded bg-black/40 border border-white/10">
+                        <span className="text-slate-400">Vegetation Gain: </span>
+                        <span className="text-emerald-300 font-bold">{latestPropObs.changeBreakdown.vegetationGainPct ?? 0}%</span>
+                      </div>
+                      <div className="p-2 rounded bg-black/40 border border-white/10">
+                        <span className="text-slate-400">Water / Moisture Shift: </span>
+                        <span className="text-cyan-300 font-bold">{latestPropObs.changeBreakdown.waterShiftPct ?? 0}%</span>
+                      </div>
+                      <div className="p-2 rounded bg-black/40 border border-white/10">
+                        <span className="text-slate-400">Built-Up / Soil Shift: </span>
+                        <span className="text-amber-300 font-bold">{latestPropObs.changeBreakdown.builtupDisturbancePct ?? 0}%</span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="text-[10px] text-slate-400 bg-black/30 p-2 rounded border border-white/5">
+                    {latestPropObs.changeBreakdown?.limitations || latestPropObs.suitabilityDetails.limitations[0] || LANDWATCH_ALERT_LEGAL_NOTICE}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Recent Property Observation History */}
+            {observations.length > 0 && (
+              <div className="p-2.5 rounded bg-black/40 border border-white/10 space-y-1.5 text-[10.5px]">
+                <div className="font-bold text-slate-200 flex items-center justify-between">
+                  <span>Recent Checks for {selectedProperty.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => onChangeSection('history')}
+                    className="text-[#00E5FF] underline text-[10px]"
+                  >
+                    Full Timeline →
+                  </button>
+                </div>
+                {observations.slice(0, 3).map((o) => (
+                  <div key={o.observationId} className="p-1.5 rounded bg-white/5 border border-white/10 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-white">
+                        {o.previousAcquisitionDate?.slice(0, 10) || '—'} → {o.acquisitionDate?.slice(0, 10) || o.createdAt.slice(0, 10)}
+                      </span>{' '}
+                      <span className="text-slate-400">({o.sensor})</span>
+                    </div>
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-bold text-[9.5px] ${
+                        o.lifecycleStatus === 'POSSIBLE_CHANGE'
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : o.lifecycleStatus === 'ANALYSIS_COMPLETE'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-slate-700/60 text-slate-200'
+                      }`}
+                    >
+                      {o.lifecycleStatus}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
           <div className="p-6 text-center text-xs text-slate-400">Select a property from My Properties first.</div>

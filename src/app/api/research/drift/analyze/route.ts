@@ -8,6 +8,6 @@ export async function POST(request: Request) {
 
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;
   const seed = Math.max(0, Math.min(999999, Math.trunc(Number(body.seed) || 42)));
-  const res = await runResearchWorker('drift_analyze', { seed }, 30_000);
+  const res = await runResearchWorker('drift_analyze', { seed }, 60_000);
   return NextResponse.json(res, { status: httpStatusForResearchResult(res) });
 }

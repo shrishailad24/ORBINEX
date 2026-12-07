@@ -45,7 +45,7 @@ describe('ORBINEX GeoShiftNet /api/research/* Endpoints, Security, Ownership & W
     expect(body.engine).toBe('GeoShiftNet');
     expect(body.classes).toHaveLength(6);
     expect(body.auth_configured).toBe(true);
-  });
+  }, 60_000);
 
   it('rejects unauthenticated callers and spoofed x-orbinex-role headers with 401 across protected research routes', async () => {
     const spoofedHeaders = { 'Content-Type': 'application/json', 'x-orbinex-role': 'admin', 'x-real-ip': '203.0.113.20' };

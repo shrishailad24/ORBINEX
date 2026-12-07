@@ -1,46 +1,30 @@
-# ORBINEX — MongoDB Atlas Diagnostic & Recovery Report
+# ORBINEX — MongoDB Atlas Post-Allowlist Recovery & Verification Report
 
 **Report Date:** 2026-12-07  
 **Repository:** `D:\orbinex-render-deploy`  
 **Target Cluster / Database:** `cluster0.oz5oh00.mongodb.net` / `orbinex_dev`  
-**Final Atlas Status:** **`BLOCKED`** (External TLS Alert 80 before authentication; isolated local fallback **`PASS`**)
+**Final Atlas Status:** **`PASS`** (TLSv1.3 connected & authenticated across both Python `pymongo` and Node.js `mongodb`; local JSON fallback preserved on disk for offline resilience)
 
-> No secrets, database passwords, or full `mongodb+srv://` URIs are disclosed in this report.
-
----
-
-## 1. Root-Cause Diagnosis (`TLSV1_ALERT_INTERNAL_ERROR` / `SSL alert number 80`)
-
-| Diagnostic Step | Observed Result |
-| :--- | :--- |
-| `.env.local` Configuration | `MONGODB_URI` present (`mongodb+srv` scheme), `MONGODB_DB_NAME=orbinex_dev`, `MONGODB_MAX_POOL_SIZE=20` |
-| DNS SRV & TXT Resolution | **PASS** — `_mongodb._tcp.cluster0.oz5oh00.mongodb.net` resolves cleanly to `ac-gvsxxzd-shard-00-00..02.oz5oh00.mongodb.net:27017` (`159.41.170.103`, `.118`, `.131`); TXT `authSource=admin&replicaSet=atlas-k3n9hq-shard-0` |
-| TCP Port 27017 Reachability | **PASS** — Outbound TCP sockets connect cleanly to all 3 Atlas shard hosts |
-| General Host TLS Stack | **PASS** — `HTTPS https://cloud.mongodb.com` returns `HTTP 200` cleanly |
-| Python `ssl` + `certifi` (TLS 1.2 & TLS 1.3) | **BLOCKED** — Both `TLS1.2` and `TLS1.3` fail handshake with `[SSL: TLSV1_ALERT_INTERNAL_ERROR] tlsv1 alert internal error` |
-| Node.js `tls.connect` & `mongodb@7.10.0` | **BLOCKED** — Fails handshake with `ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR` (`SSL alert number 80`) |
-| Current Egress IPv4 | `157.50.207.138` |
-
-**Conclusion:** Failure occurs inside the TLS handshake before any authentication credentials or database commands are transmitted, isolating the cause to **MongoDB Atlas cluster/network state** (either public IP `157.50.207.138` is absent from Atlas **Network Access -> IP Access List**, or cluster `cluster0.oz5oh00.mongodb.net` is currently **Paused** / suspended).
+> Zero database passwords, secrets, or complete connection strings are exposed in this report.
 
 ---
 
-## 2. Hardening Implemented in Connection & Data Access Layer
+## 1. Post-Allowlist 8-Point Verification Results
 
-| File | Improvements Implemented |
-| :--- | :--- |
-| `src/lib/db/mongo.ts` | Centralized bounded exponential-backoff retries (`MAX_CONNECT_RETRIES = 2`) for transient network errors, `30_000 ms` circuit-breaker cooldown (`getMongoConnectionState()`, `resetMongoCircuitBreaker()`), structured error taxonomy (`classifyMongoFailure()` distinguishing `TLS_HANDSHAKE_ALERT_80`, `AUTH_FAILED`, `DNS_SRV_ERROR`, `NETWORK_TIMEOUT`), `resolveMongoDbWithStatus()`, `verifyWriteAcknowledged()`, and `runIsolatedCrudSelfTest()`. |
-| `src/lib/db/schemas.ts` | Preserved all `18` canonical `ORBINEX_COLLECTIONS` + `3` `LANDWATCH_PROTECTION_COLLECTIONS` and added `ORBINEX_MODULE_COLLECTIONS` (`geogames_players`, `geogames_scores`, `geogames_annotations`, `user_preferences`, `geoguide_places`) + `ALL_ORBINEX_COLLECTIONS`. |
-| `src/lib/db/dal.ts` | Added shared typed DAL for `user_preferences`, `geoguide_places`, and paginated queries (`listGeoGuidePlacesPaginated`) backed by Atlas or isolated local JSON fallback. |
-| `src/lib/geogames/store.ts` | Migrated to shared `resolveMongoDbWithStatus()` + `verifyWriteAcknowledged()` and normalized `cleanId` on local fallback writes. |
-| `src/lib/landwatch/store.ts` | Delegated connection/cooldown handling to shared `resolveMongoDbWithStatus()`. |
+| # | Check | Status | Verified Evidence |
+| :--- | :--- | :--- | :--- |
+| 1 | **DNS SRV Resolution** | **PASS** | `_mongodb._tcp.cluster0.oz5oh00.mongodb.net` resolved cleanly to `ac-gvsxxzd-shard-00-00..02.oz5oh00.mongodb.net:27017` |
+| 2 | **TCP Port 27017 Connectivity** | **PASS** | Outbound TCP connected cleanly to Atlas shard `ac-gvsxxzd-shard-00-01.oz5oh00.mongodb.net:27017` |
+| 3 | **TLS Handshake** | **PASS** | Negotiated `TLSv1.3` (`TLS_AES_128_GCM_SHA256`) cleanly; previous `TLSV1_ALERT_INTERNAL_ERROR` (`SSL alert number 80`) resolved after adding `157.50.207.138/32` to Atlas Network Access while `Cluster0` is Active |
+| 4 | **Authenticated MongoDB Connection** | **PASS** | Both `pymongo` `admin.command('ping')` (`ok: 1`) and Next.js Node `mongodb` driver succeeded |
+| 5 | **Access to Database `orbinex_dev`** | **PASS** | `orbinex_dev` accessible with `19` collections and `missingCollections: []` (`users`, `areas_of_interest`, `alerts`, `audit_logs`, etc.) |
+| 6 | **Safe Temporary CRUD Test** | **PASS** | Isolated `_orbinex_health_probe` test verified `inserted: true`, `read: true`, `updated: true`, `deleted: true`, `absentAfterDelete: true` without touching existing data |
+| 7 | **LandWatch Database Operations** | **PASS** | Live Atlas read verified (`users: 1`, `areas_of_interest: 5`), matching live LandWatch Firebase + parcel E2E (`POST /api/properties` `201`, cross-user `403`, owner `200`) |
+| 8 | **Fallback Store Status** | **PASS** | Live app is actively using Atlas (`storageMode: "MONGODB_ATLAS"`, `atlasConnected: true`, `latencyMs: 122 ms` on `GET /api/database/health`); isolated JSON fallback files under `.cache/orbinex-data/` remain preserved untouched |
 
 ---
 
-## 3. Verification Results
+## 2. Hardening Retained in Codebase
 
-- **Unit & Mock-DB CRUD Self-Test (`src/lib/db/mongo.test.ts`):** **`8/8` passed** (in full run) covering TLS Alert 80 classification, write-acknowledgement guard, CRUD ping/insert/read/update/delete, pagination, and tenant isolation.
-- **Local Fallback Inventory (Untouched & Preserved):**
-  - `.cache/orbinex-data/landwatch-isolated-store.json`: `customers: 3`, `properties: 5`, `observations: 8`, `jobs: 5`, `alerts: 0`, `auditLogs: 15`, `feedback: 1`
-  - `.cache/orbinex-data/geogames-isolated-store.json`: `players: 3`, `annotations: 1`
-- **Live Atlas Ping & CRUD:** **`BLOCKED`** pending Atlas owner action (allowlist egress IP `157.50.207.138/32` or resume Cluster0 in MongoDB Atlas UI).
+- [src/lib/db/mongo.ts](file:///D:/orbinex-render-deploy/src/lib/db/mongo.ts) — Shared pool (`maxPoolSize: 20, minPoolSize: 2`), bounded exponential-backoff retries, `30_000 ms` circuit breaker, failure classifier, `verifyWriteAcknowledged()`, and `runIsolatedCrudSelfTest()`.
+- [src/lib/db/schemas.ts](file:///D:/orbinex-render-deploy/src/lib/db/schemas.ts) & [src/lib/db/dal.ts](file:///D:/orbinex-render-deploy/src/lib/db/dal.ts) — `18` canonical + `3` LandWatch protection + `5` module collections (`geogames_*`, `user_preferences`, `geoguide_places`) with paginated DAL support.

@@ -40,50 +40,58 @@ export function clearStatsSnapshot() {
 
 /** Counts for the feeds that answered; a feed that failed is simply absent. */
 async function computeStats(origin: string): Promise<Partial<Stats>> {
-  // Fetch all internal APIs in parallel (they have their own Cache-Control TTLs)
+  const init: RequestInit = {
+    signal: AbortSignal.timeout(20000),
+    cache: 'no-store',
+    headers: { 'Accept-Encoding': 'identity' },
+  };
   const [flightsRes, satsRes, cctvRes, weatherRes, infraRes, gdeltRes] = await Promise.allSettled([
-    fetch(`${origin}/api/flights`, { signal: AbortSignal.timeout(20000), next: { revalidate: 45 } }),
-    fetch(`${origin}/api/satellites`, { signal: AbortSignal.timeout(20000), next: { revalidate: 3600 } }),
-    fetch(`${origin}/api/cctv`, { signal: AbortSignal.timeout(20000), next: { revalidate: 3600 } }),
-    fetch(`${origin}/api/weather`, { signal: AbortSignal.timeout(20000), next: { revalidate: 300 } }),
-    fetch(`${origin}/api/infrastructure`, { signal: AbortSignal.timeout(20000), next: { revalidate: 86400 } }),
-    fetch(`${origin}/api/gdelt`, { signal: AbortSignal.timeout(20000), next: { revalidate: 300 } })
+    fetch(`${origin}/api/flights`, init),
+    fetch(`${origin}/api/satellites`, init),
+    fetch(`${origin}/api/cctv`, init),
+    fetch(`${origin}/api/weather`, init),
+    fetch(`${origin}/api/infrastructure`, init),
+    fetch(`${origin}/api/gdelt`, init),
   ]);
 
   const fresh: Partial<Stats> = {};
+  let lastParseErr: unknown = null;
 
-  // Safely parse counts
-  if (flightsRes.status === 'fulfilled' && flightsRes.value.ok) {
-    const data = await flightsRes.value.json();
-    fresh.flights = (data.commercial_flights?.length || 0) +
-              (data.private_flights?.length || 0) +
-              (data.private_jets?.length || 0) +
-              (data.military_flights?.length || 0);
+  const parseJsonSafe = async (res: PromiseSettledResult<Response>): Promise<Record<string, unknown> | null> => {
+    if (res.status !== 'fulfilled' || !res.value.ok) return null;
+    try {
+      return (await res.value.json()) as Record<string, unknown>;
+    } catch (err) {
+      lastParseErr = err;
+      return null;
+    }
+  };
+
+  const [flightsData, satsData, cctvData, weatherData, infraData, gdeltData] = await Promise.all([
+    parseJsonSafe(flightsRes),
+    parseJsonSafe(satsRes),
+    parseJsonSafe(cctvRes),
+    parseJsonSafe(weatherRes),
+    parseJsonSafe(infraRes),
+    parseJsonSafe(gdeltRes),
+  ]);
+
+  if (flightsData) {
+    fresh.flights =
+      (Array.isArray(flightsData.commercial_flights) ? flightsData.commercial_flights.length : 0) +
+      (Array.isArray(flightsData.private_flights) ? flightsData.private_flights.length : 0) +
+      (Array.isArray(flightsData.private_jets) ? flightsData.private_jets.length : 0) +
+      (Array.isArray(flightsData.military_flights) ? flightsData.military_flights.length : 0);
   }
+  if (satsData) fresh.sats = Array.isArray(satsData.satellites) ? satsData.satellites.length : 0;
+  if (cctvData) fresh.cctv = Array.isArray(cctvData.cameras) ? cctvData.cameras.length : 0;
+  if (weatherData) fresh.weather = Array.isArray(weatherData.events) ? weatherData.events.length : 0;
+  if (infraData) fresh.nuclear = Array.isArray(infraData.infrastructure) ? infraData.infrastructure.length : 0;
+  if (gdeltData) fresh.incidents = Array.isArray(gdeltData.events) ? gdeltData.events.length : 0;
 
-  if (satsRes.status === 'fulfilled' && satsRes.value.ok) {
-    const data = await satsRes.value.json();
-    fresh.sats = data.satellites?.length || 0;
-  }
-
-  if (cctvRes.status === 'fulfilled' && cctvRes.value.ok) {
-    const data = await cctvRes.value.json();
-    fresh.cctv = data.cameras?.length || 0;
-  }
-
-  if (weatherRes.status === 'fulfilled' && weatherRes.value.ok) {
-    const data = await weatherRes.value.json();
-    fresh.weather = data.events?.length || 0;
-  }
-
-  if (infraRes.status === 'fulfilled' && infraRes.value.ok) {
-    const data = await infraRes.value.json();
-    fresh.nuclear = data.infrastructure?.length || 0;
-  }
-
-  if (gdeltRes.status === 'fulfilled' && gdeltRes.value.ok) {
-      const data = await gdeltRes.value.json();
-      fresh.incidents = data.events?.length || 0;
+  // Preserve failure signaling if every answering feed returned corrupt/unparseable payloads
+  if (Object.keys(fresh).length === 0 && lastParseErr) {
+    throw lastParseErr;
   }
 
   return fresh;

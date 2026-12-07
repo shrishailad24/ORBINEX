@@ -11,7 +11,7 @@ export async function GET(request?: Request) {
     if (rl) return rl;
   }
 
-  const workerHealth = await runResearchWorker('health', {}, 30_000);
+  const workerHealth = await runResearchWorker('health', {}, 60_000);
   const status = workerHealth.ok ? 200 : 200; // Health endpoint exposes honest readiness without crashing app
   return NextResponse.json(
     {

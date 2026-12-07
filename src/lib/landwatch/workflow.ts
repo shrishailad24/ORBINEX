@@ -17,13 +17,14 @@ import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
 import { calculateBboxIntersection } from '@/lib/satellite/providers/small-area-evaluator';
-import { searchSatelliteScenes } from '@/lib/satellite/stac-client';
+import { searchSatelliteScenesWithDiagnostics } from '@/lib/satellite/stac-client';
 import { alignRasterPair, type RasterAlignmentResult } from '@/lib/satellite/alignment';
 import { getPythonBinaryForAsset, processSatelliteAsset } from '@/lib/satellite/image-processor';
-import { type SatelliteScene } from '@/lib/satellite/types';
+import { type SatelliteErrorCode, type SatelliteScene } from '@/lib/satellite/types';
 import { submitBackgroundSparkJob } from '@/lib/research/client';
 import { resolveVerifiedModelAndCheckBands } from './ai-boundary';
 import { classifyChangePolygonBoundaryRelation, normGridBoxToGeoJsonPolygon } from './geometry';
+import { validateMonitoringDateRequest, validateStoredPropertyForMonitoring } from './monitoring-validation';
 import { dispatchAlertNotifications } from './notifications';
 import { evaluatePropertyObservationSuitability } from './suitability';
 import {
@@ -50,6 +51,8 @@ import {
   type LandWatchObservation,
   type LandWatchProcessingJob,
   type LandWatchProperty,
+  type MonitoringFailureCode,
+  type MonitoringJobStage,
   type ObservationLifecycleStatus,
   type SuitabilityPolicyConfig,
 } from './types';
@@ -78,6 +81,13 @@ export interface CatalogSearchOutcome {
   scenes: SatelliteScene[];
   providerName: string;
   error?: string;
+  errorCode?: SatelliteErrorCode;
+  beforeScenes?: SatelliteScene[];
+  afterScenes?: SatelliteScene[];
+  beforeErrorCode?: SatelliteErrorCode;
+  afterErrorCode?: SatelliteErrorCode;
+  beforeErrorDetail?: string;
+  afterErrorDetail?: string;
 }
 
 export interface LandWatchCatalogAdapter {
@@ -129,7 +139,12 @@ export interface LandWatchAnalysisExecutor {
     beforeScene: SatelliteScene;
     afterScene: SatelliteScene;
     requestedModel?: string;
+    onProgress?: (stage: MonitoringJobStage, stageLabel: string, progressPct: number) => Promise<void> | void;
   }): Promise<AsyncAnalysisOutput>;
+}
+
+function isProviderOutageCode(code?: SatelliteErrorCode): boolean {
+  return code === 'PROVIDER_TIMEOUT' || code === 'PROVIDER_UNREACHABLE';
 }
 
 export const defaultCatalogAdapter: LandWatchCatalogAdapter = {
@@ -139,9 +154,9 @@ export const defaultCatalogAdapter: LandWatchCatalogAdapter = {
       const platform = sensor === 'Sentinel-1' ? 'Sentinel-1' : 'Sentinel-2';
 
       if (beforeDate && afterDate) {
-        const win = Math.max(7, Math.min(90, windowDays ?? 30));
-        const [beforeList, afterList] = await Promise.all([
-          searchSatelliteScenes({
+        const win = Math.max(7, Math.min(90, windowDays ?? 45));
+        const [beforeDiag, afterDiag] = await Promise.all([
+          searchSatelliteScenesWithDiagnostics({
             bbox: property.metrics.bbox,
             lat: centerLat,
             lng: centerLng,
@@ -151,7 +166,7 @@ export const defaultCatalogAdapter: LandWatchCatalogAdapter = {
             platform,
             limit: 12,
           }),
-          searchSatelliteScenes({
+          searchSatelliteScenesWithDiagnostics({
             bbox: property.metrics.bbox,
             lat: centerLat,
             lng: centerLng,
@@ -163,12 +178,35 @@ export const defaultCatalogAdapter: LandWatchCatalogAdapter = {
           }),
         ]);
         const merged = new Map<string, SatelliteScene>();
-        for (const s of [...beforeList, ...afterList]) {
+        for (const s of [...beforeDiag.scenes, ...afterDiag.scenes]) {
           merged.set(s.id, s);
+        }
+        const beforeFailed = beforeDiag.scenes.length === 0 && isProviderOutageCode(beforeDiag.errorCode);
+        const afterFailed = afterDiag.scenes.length === 0 && isProviderOutageCode(afterDiag.errorCode);
+        if (beforeFailed || afterFailed) {
+          return {
+            ok: false,
+            scenes: Array.from(merged.values()),
+            beforeScenes: beforeDiag.scenes,
+            afterScenes: afterDiag.scenes,
+            beforeErrorCode: beforeDiag.errorCode,
+            afterErrorCode: afterDiag.errorCode,
+            beforeErrorDetail: beforeDiag.errorDetail,
+            afterErrorDetail: afterDiag.errorDetail,
+            errorCode: beforeFailed ? beforeDiag.errorCode : afterDiag.errorCode,
+            providerName: 'Element84 Earth Search STAC',
+            error: beforeDiag.errorDetail || afterDiag.errorDetail || 'Satellite imagery provider timed out or was unreachable.',
+          };
         }
         return {
           ok: true,
           scenes: Array.from(merged.values()),
+          beforeScenes: beforeDiag.scenes,
+          afterScenes: afterDiag.scenes,
+          beforeErrorCode: beforeDiag.errorCode,
+          afterErrorCode: afterDiag.errorCode,
+          beforeErrorDetail: beforeDiag.errorDetail,
+          afterErrorDetail: afterDiag.errorDetail,
           providerName: 'Element84 Earth Search STAC',
         };
       }
@@ -177,7 +215,7 @@ export const defaultCatalogAdapter: LandWatchCatalogAdapter = {
       const defaultEnd = endDate || now.toISOString();
       const defaultStart =
         startDate || new Date(now.getTime() - 180 * 86_400_000).toISOString();
-      const scenes = await searchSatelliteScenes({
+      const diag = await searchSatelliteScenesWithDiagnostics({
         bbox: property.metrics.bbox,
         lat: centerLat,
         lng: centerLng,
@@ -187,15 +225,27 @@ export const defaultCatalogAdapter: LandWatchCatalogAdapter = {
         platform,
         limit: 12,
       });
+      if (diag.scenes.length === 0 && isProviderOutageCode(diag.errorCode)) {
+        return {
+          ok: false,
+          scenes: [],
+          errorCode: diag.errorCode,
+          providerName: 'Element84 Earth Search STAC',
+          error: diag.errorDetail || 'Upstream STAC provider timed out or is unavailable.',
+        };
+      }
       return {
         ok: true,
-        scenes,
+        scenes: diag.scenes,
+        errorCode: diag.errorCode,
+        error: diag.errorDetail,
         providerName: 'Element84 Earth Search STAC',
       };
     } catch (err) {
       return {
         ok: false,
         scenes: [],
+        errorCode: 'PROVIDER_UNREACHABLE',
         providerName: 'Element84 Earth Search STAC',
         error: err instanceof Error ? err.message : 'Catalog lookup failed',
       };
@@ -219,8 +269,23 @@ function buildCogProcessUrl(scene: SatelliteScene, bbox: [number, number, number
   return `/api/satellite/process?${params.toString()}`;
 }
 
+async function resolveAlignedPngIfPresent(assetUrl: string | undefined, fallbackPath: string): Promise<string> {
+  if (!assetUrl) return fallbackPath;
+  try {
+    const q = assetUrl.split('?')[1] || '';
+    const fileParam = new URLSearchParams(q).get('file');
+    if (fileParam) {
+      await fs.access(fileParam);
+      return fileParam;
+    }
+  } catch {
+    // Fall back safely to unaligned processed raster if aligned file is missing
+  }
+  return fallbackPath;
+}
+
 export const defaultAnalysisExecutor: LandWatchAnalysisExecutor = {
-  async execute({ property, beforeScene, afterScene }) {
+  async execute({ property, beforeScene, afterScene, onProgress }) {
     try {
       const bbox = property.metrics.bbox;
       const beforeUrl = beforeScene.visualUrl || beforeScene.thumbnailUrl;
@@ -243,6 +308,7 @@ export const defaultAnalysisExecutor: LandWatchAnalysisExecutor = {
       }
 
       // 1. Pre-cache COG/AOI windows cleanly (using .venv-geoshift rasterio for COGs)
+      await onProgress?.('retrieving_imagery', 'Downloading and cropping Before/After satellite imagery', 28);
       const [beforeProcessed, afterProcessed] = await Promise.all([
         processSatelliteAsset({
           inputUrl: beforeUrl,
@@ -267,6 +333,7 @@ export const defaultAnalysisExecutor: LandWatchAnalysisExecutor = {
       ]);
 
       // 2. Co-register before/after pair via phase correlation
+      await onProgress?.('preparing_images', 'Co-registering imagery and verifying sub-pixel alignment', 48);
       const alignment: RasterAlignmentResult = await alignRasterPair({
         beforePath: beforeProcessed.cachePath,
         afterPath: afterProcessed.cachePath,
@@ -299,6 +366,7 @@ export const defaultAnalysisExecutor: LandWatchAnalysisExecutor = {
       }
 
       // 3. Execute paired radiometric / SAR analyzer on aligned/cropped assets
+      await onProgress?.('running_analysis', 'Running multi-temporal change detection analysis', 68);
       const scriptPath = path.join(process.cwd(), 'src', 'lib', 'satellite', 'analyzer.py');
       const alignedCacheDir = path.join(process.cwd(), '.cache', 'satellite-aligned');
       const tmpDir = path.join(os.tmpdir(), 'orbinex_landwatch');
@@ -318,13 +386,18 @@ export const defaultAnalysisExecutor: LandWatchAnalysisExecutor = {
           ? 'SAR'
           : 'OPTICAL';
 
+      const [analyzerBeforePath, analyzerAfterPath] = await Promise.all([
+        resolveAlignedPngIfPresent(alignment.alignedBeforeUrl, beforeProcessed.cachePath),
+        resolveAlignedPngIfPresent(alignment.alignedAfterUrl, afterProcessed.cachePath),
+      ]);
+
       await new Promise<void>((resolve, reject) => {
-        const proc = spawn(getPythonBinaryForAsset(beforeProcessed.cachePath), [
+        const proc = spawn(getPythonBinaryForAsset(analyzerBeforePath), [
           scriptPath,
           '--before',
-          beforeProcessed.cachePath,
+          analyzerBeforePath,
           '--after',
-          afterProcessed.cachePath,
+          analyzerAfterPath,
           '--output-json',
           outJson,
           '--output-heatmap',
@@ -349,9 +422,11 @@ export const defaultAnalysisExecutor: LandWatchAnalysisExecutor = {
         proc.on('error', reject);
       });
 
+      await onProgress?.('calculating_area', 'Calculating affected area and generating change mask', 82);
       const rawAnalysis = JSON.parse(await fs.readFile(outJson, 'utf-8')) as {
         total_change_pct?: number;
         confidence_score?: number;
+        confidence_pct?: number;
         summary?: string;
         findings?: string[];
         limitations?: string;
@@ -373,8 +448,23 @@ export const defaultAnalysisExecutor: LandWatchAnalysisExecutor = {
       };
       const changedPct = typeof rawAnalysis.total_change_pct === 'number' ? rawAnalysis.total_change_pct : 0;
       const changedAreaM2 = Number(((changedPct / 100) * property.metrics.areaM2).toFixed(2));
-      const corrConf = alignment.metrics?.correlation_confidence ?? 0.7;
-      const confidence = Number(Math.max(0.1, Math.min(0.95, rawAnalysis.confidence_score ?? corrConf)).toFixed(3));
+      const analyzerConf =
+        typeof rawAnalysis.confidence_pct === 'number' && Number.isFinite(rawAnalysis.confidence_pct)
+          ? rawAnalysis.confidence_pct / 100
+          : undefined;
+      const alignFallbackConf =
+        alignment.metrics && alignment.metrics.correlation_confidence > 0
+          ? alignment.metrics.correlation_confidence
+          : coRegState === 'GOOD'
+            ? Math.max(0.75, 0.92 - (rmsePixels ?? 0.25) * 0.2)
+            : coRegState === 'ACCEPTABLE'
+              ? 0.65
+              : 0.35;
+      const resolvedConf =
+        typeof rawAnalysis.confidence_score === 'number'
+          ? rawAnalysis.confidence_score
+          : analyzerConf ?? alignFallbackConf;
+      const confidence = Number(Math.max(0.1, Math.min(0.95, resolvedConf)).toFixed(3));
       const uncertainty = Number((1 - confidence).toFixed(3));
 
       // Optionally queue a Spark provenance ledger run and record status honestly
@@ -471,14 +561,151 @@ export interface MonitoringTriggerOptions {
 }
 
 export interface MonitoringTriggerResult {
-  httpStatus: 200 | 202 | 502;
+  httpStatus: 200 | 202 | 400 | 502 | 503;
   observation: LandWatchObservation;
   job: LandWatchProcessingJob | null;
   deduplicatedJob: boolean;
+  validationError?: string;
   backgroundPromise?: Promise<unknown>;
 }
 
+const inFlightMonitoringPromises = new Map<string, Promise<MonitoringTriggerResult>>();
+
 export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions): Promise<MonitoringTriggerResult> {
+  const { property } = opts;
+  const preferredSensor = property.monitoringConfig.preferredSensor || 'Sentinel-2';
+
+  // 0. Validate parcel polygon & date request up front before querying external catalogs
+  const boundaryCheck = validateStoredPropertyForMonitoring(property);
+  if (!boundaryCheck.valid) {
+    const invalidSuitability = evaluatePropertyObservationSuitability({
+      propertyMetrics: property.metrics,
+      intendedChangeType: property.monitoringConfig.intendedChangeType,
+      sceneAvailable: false,
+      providerName: 'ORBINEX Validation',
+      sensorName: preferredSensor,
+      sensorFamily: preferredSensor === 'Sentinel-1' ? 'SAR' : 'OPTICAL',
+      gsdMeters: preferredSensor === 'Commercial-VHR' ? 0.5 : 10,
+      policyOverrides: opts.policyOverrides,
+    });
+    const invalidModel = resolveVerifiedModelAndCheckBands({
+      requestedModel: opts.requestedModel,
+      sensor: preferredSensor,
+      sensorFamily: preferredSensor === 'Sentinel-1' ? 'SAR' : 'OPTICAL',
+      availableBands: [],
+    });
+    const obs = buildObservationSkeleton({
+      property,
+      lifecycleStatus: 'INCONCLUSIVE',
+      suitability: invalidSuitability,
+      provider: 'ORBINEX Boundary Validation',
+      sensor: preferredSensor,
+      gsdMeters: preferredSensor === 'Commercial-VHR' ? 0.5 : 10,
+      sceneId: null,
+      beforeSceneId: null,
+      acquisitionDate: null,
+      previousAcquisitionDate: null,
+      cloudCoverPct: null,
+      aoiCoveragePct: 0,
+      imageAvailability: 'UNAVAILABLE',
+      coRegistrationStatus: 'NOT_RUN',
+      processingStatus: 'failed',
+      modelProvenance: invalidModel.provenance,
+      isNewAcquisitionConfirmed: false,
+      failureCode: boundaryCheck.code || 'INVALID_BOUNDARY',
+      errorRemediation: boundaryCheck.remediation || null,
+      errorDetail: boundaryCheck.error || 'Invalid parcel boundary.',
+    });
+    return {
+      httpStatus: 400,
+      observation: obs,
+      job: null,
+      deduplicatedJob: false,
+      validationError: boundaryCheck.error,
+    };
+  }
+
+  const dateValidation = validateMonitoringDateRequest({
+    beforeDate: opts.beforeDate,
+    afterDate: opts.afterDate,
+    windowDays: opts.windowDays,
+    preferredSensor,
+  });
+  if (!dateValidation.valid) {
+    const invalidSuitability = evaluatePropertyObservationSuitability({
+      propertyMetrics: property.metrics,
+      intendedChangeType: property.monitoringConfig.intendedChangeType,
+      sceneAvailable: false,
+      providerName: 'ORBINEX Validation',
+      sensorName: preferredSensor,
+      sensorFamily: preferredSensor === 'Sentinel-1' ? 'SAR' : 'OPTICAL',
+      gsdMeters: preferredSensor === 'Commercial-VHR' ? 0.5 : 10,
+      policyOverrides: opts.policyOverrides,
+    });
+    const invalidModel = resolveVerifiedModelAndCheckBands({
+      requestedModel: opts.requestedModel,
+      sensor: preferredSensor,
+      sensorFamily: preferredSensor === 'Sentinel-1' ? 'SAR' : 'OPTICAL',
+      availableBands: [],
+    });
+    const obs = buildObservationSkeleton({
+      property,
+      lifecycleStatus: 'INCONCLUSIVE',
+      suitability: invalidSuitability,
+      provider: 'ORBINEX Date Validation',
+      sensor: preferredSensor,
+      gsdMeters: preferredSensor === 'Commercial-VHR' ? 0.5 : 10,
+      sceneId: null,
+      beforeSceneId: null,
+      acquisitionDate: null,
+      previousAcquisitionDate: null,
+      cloudCoverPct: null,
+      aoiCoveragePct: 0,
+      imageAvailability: 'UNAVAILABLE',
+      coRegistrationStatus: 'NOT_RUN',
+      processingStatus: 'failed',
+      modelProvenance: invalidModel.provenance,
+      isNewAcquisitionConfirmed: false,
+      failureCode: dateValidation.code || 'INVALID_DATE_RANGE',
+      errorRemediation: dateValidation.remediation || null,
+      errorDetail: dateValidation.error || 'Invalid target date range.',
+    });
+    return {
+      httpStatus: 400,
+      observation: obs,
+      job: null,
+      deduplicatedJob: false,
+      validationError: dateValidation.error,
+    };
+  }
+
+  const requestKey = `${property.propertyId}:${dateValidation.params?.beforeDate || 'auto'}:${dateValidation.params?.afterDate || 'auto'}:${preferredSensor}`;
+  const inFlight = !opts.runInlineForTest ? inFlightMonitoringPromises.get(requestKey) : undefined;
+  if (inFlight) {
+    const shared = await inFlight;
+    return { ...shared, deduplicatedJob: true };
+  }
+
+  const execPromise = runPropertyMonitoringCheckInternal({
+    ...opts,
+    beforeDate: dateValidation.params?.beforeDate ?? opts.beforeDate,
+    afterDate: dateValidation.params?.afterDate ?? opts.afterDate,
+    windowDays: dateValidation.params?.windowDays ?? opts.windowDays,
+  });
+
+  if (!opts.runInlineForTest) {
+    inFlightMonitoringPromises.set(requestKey, execPromise);
+    void execPromise.finally(() => {
+      if (inFlightMonitoringPromises.get(requestKey) === execPromise) {
+        inFlightMonitoringPromises.delete(requestKey);
+      }
+    });
+  }
+
+  return execPromise;
+}
+
+async function runPropertyMonitoringCheckInternal(opts: MonitoringTriggerOptions): Promise<MonitoringTriggerResult> {
   const catalog = opts.catalogAdapter || defaultCatalogAdapter;
   const executor = opts.analysisExecutor || defaultAnalysisExecutor;
   const { property } = opts;
@@ -535,6 +762,8 @@ export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions)
       processingStatus: 'not_required',
       modelProvenance: modelCheck.provenance,
       isNewAcquisitionConfirmed: false,
+      failureCode: 'PROVIDER_UNAVAILABLE',
+      errorRemediation: 'Upstream Earth Observation STAC catalog is slow or temporarily unreachable. Wait a moment and retry.',
       errorDetail: catalogOutcome.error || 'Provider lookup failed',
     });
     await saveObservation(obs);
@@ -549,7 +778,7 @@ export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions)
     return { httpStatus: 502, observation: obs, job: null, deduplicatedJob: false };
   }
 
-  // Sort scenes newest first by acquisition datetime, or match requested Before/After target dates closest
+  // Sort scenes newest first by acquisition datetime, or match requested Before/After target dates cleanly
   const sortedScenes = [...catalogOutcome.scenes].sort(
     (a, b) => Date.parse(b.datetime) - Date.parse(a.datetime),
   );
@@ -560,11 +789,26 @@ export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions)
     return [...scenes].sort((a, b) => Math.abs(Date.parse(a.datetime) - tgt) - Math.abs(Date.parse(b.datetime) - tgt))[0] || null;
   };
   const customDateMode = Boolean(opts.beforeDate && opts.afterDate);
-  const newestScene = (customDateMode ? pickClosestToDate(sortedScenes, opts.afterDate) : null) || sortedScenes[0] || null;
-  const baselinePool = sortedScenes.filter((s) => !newestScene || s.id !== newestScene.id);
+  const hasSeparateWindowLists =
+    customDateMode && (Array.isArray(catalogOutcome.beforeScenes) || Array.isArray(catalogOutcome.afterScenes));
+
+  const newestScene = customDateMode
+    ? hasSeparateWindowLists
+      ? pickClosestToDate(catalogOutcome.afterScenes || [], opts.afterDate)
+      : pickClosestToDate(sortedScenes, opts.afterDate) || sortedScenes[0] || null
+    : sortedScenes[0] || null;
+
+  const baselinePool = hasSeparateWindowLists
+    ? (catalogOutcome.beforeScenes || []).filter((s) => !newestScene || (s.id !== newestScene.id && Date.parse(s.datetime) < Date.parse(newestScene.datetime)))
+    : sortedScenes.filter((s) => !newestScene || s.id !== newestScene.id);
+
   const baselineScene =
     (customDateMode ? pickClosestToDate(baselinePool, opts.beforeDate) : null) ||
-    (sortedScenes.length > 1 ? sortedScenes[sortedScenes.length - 1] : null);
+    (!customDateMode && sortedScenes.length > 1 ? sortedScenes[sortedScenes.length - 1] : null);
+
+  // Guard: In custom Before/After comparison mode, if either target date window has 0 qualifying scenes, report honestly!
+  const missingCustomBefore = customDateMode && hasSeparateWindowLists && !baselineScene;
+  const missingCustomAfter = customDateMode && hasSeparateWindowLists && !newestScene;
 
   // Guard: Empty Catalog OR No Newer Acquisition Confirmed Since Previous Recorded Scene
   const latestRecordedTs = property.latestAcquisitionAt ? Date.parse(property.latestAcquisitionAt) : 0;
@@ -574,8 +818,18 @@ export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions)
     (newestScene!.id !== property.latestSceneId) &&
     (!latestRecordedTs || newestTs > latestRecordedTs);
 
-  if (!newestScene || (!customDateMode && !opts.allowCustomDateReanalysis && !hasGenuineNewAcquisition && existingObservations.length > 0)) {
-    const refScene = newestScene;
+  if (
+    missingCustomBefore ||
+    missingCustomAfter ||
+    !newestScene ||
+    (!customDateMode && !opts.allowCustomDateReanalysis && !hasGenuineNewAcquisition && existingObservations.length > 0)
+  ) {
+    const cloudBlocked =
+      catalogOutcome.beforeErrorCode === 'CLOUD_THRESHOLD_EXCEEDED' ||
+      catalogOutcome.afterErrorCode === 'CLOUD_THRESHOLD_EXCEEDED' ||
+      catalogOutcome.errorCode === 'CLOUD_THRESHOLD_EXCEEDED';
+
+    const refScene = newestScene || baselineScene;
     const gsd = refScene?.metadata.resolutionMeters || (preferredSensor === 'Commercial-VHR' ? 0.5 : 10);
     const suitability = evaluatePropertyObservationSuitability({
       propertyMetrics: property.metrics,
@@ -594,6 +848,26 @@ export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions)
       availableBands: refScene?.availableBands || [],
     });
 
+    const missingWindowLabel =
+      missingCustomBefore && missingCustomAfter
+        ? `both Before (${opts.beforeDate}) and After (${opts.afterDate}) windows`
+        : missingCustomBefore
+          ? `Before target date (${opts.beforeDate} ± ${opts.windowDays ?? 45}d)`
+          : missingCustomAfter
+            ? `After target date (${opts.afterDate} ± ${opts.windowDays ?? 45}d)`
+            : 'selected observation window';
+
+    const failureCode: MonitoringFailureCode = cloudBlocked ? 'CLOUD_COVER_TOO_HIGH' : 'NO_IMAGERY_FOUND';
+    const errorDetail = cloudBlocked
+      ? `Satellite passes exist for ${missingWindowLabel}, but all scenes exceeded your ${property.monitoringConfig.maxCloudCoverPct}% Max Cloud Cover setting.`
+      : newestScene && !missingCustomBefore && !missingCustomAfter
+        ? `Latest catalog scene ${newestScene.id} (${newestScene.datetime.slice(0, 10)}) was already checked; no newer pass since ${property.latestAcquisitionAt?.slice(0, 10)}.`
+        : `No qualifying ${preferredSensor} acquisitions matched the parcel for ${missingWindowLabel}.`;
+
+    const errorRemediation = cloudBlocked
+      ? 'Increase Max Cloud Cover % in Settings (e.g. 35–50%), choose dry-season dates, or switch Preferred Sensor to Sentinel-1 (all-weather SAR).'
+      : 'Try shifting the Before/After dates outside cloudy months, increasing Search Window Days, or switching to Sentinel-1 SAR.';
+
     const obs = buildObservationSkeleton({
       property,
       lifecycleStatus: 'NO_NEW_IMAGE',
@@ -601,9 +875,9 @@ export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions)
       provider: catalogOutcome.providerName,
       sensor: refScene?.platform || preferredSensor,
       gsdMeters: gsd,
-      sceneId: refScene?.id || null,
+      sceneId: newestScene?.id || null,
       beforeSceneId: baselineScene?.id || null,
-      acquisitionDate: refScene?.datetime || null,
+      acquisitionDate: newestScene?.datetime || null,
       previousAcquisitionDate: baselineScene?.datetime || null,
       cloudCoverPct: refScene?.cloudCover ?? null,
       aoiCoveragePct: refScene ? calculateBboxIntersection(property.metrics.bbox, refScene.bbox) : 0,
@@ -612,9 +886,9 @@ export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions)
       processingStatus: 'not_required',
       modelProvenance: modelCheck.provenance,
       isNewAcquisitionConfirmed: false,
-      errorDetail: newestScene
-        ? `Latest catalog scene ${newestScene.id} (${newestScene.datetime}) was already checked; no new pass since ${property.latestAcquisitionAt}.`
-        : 'No satellite acquisitions matched the property AOI and cloud filter.',
+      failureCode,
+      errorRemediation,
+      errorDetail,
     });
     await saveObservation(obs);
     await upsertProperty({
@@ -850,6 +1124,16 @@ export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions)
     idempotencyKey,
     jobType: 'landwatch_observation',
     status: 'queued',
+    stage: 'checking_availability',
+    stageLabel: 'Matched satellite pair; queued imagery & change analysis',
+    progressPct: 15,
+    stagesCompleted: ['validating_property', 'checking_availability'],
+    failureCode: null,
+    requestedDates: {
+      beforeDate: opts.beforeDate || null,
+      afterDate: opts.afterDate || null,
+      windowDays: opts.windowDays ?? 45,
+    },
     executionBackend: 'async_worker',
     sparkJobId: null,
     beforeSceneId: baselineScene.id,
@@ -860,6 +1144,9 @@ export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions)
     finishedAt: null,
   };
 
+  const prevLatestTs = property.latestAcquisitionAt ? Date.parse(property.latestAcquisitionAt) : 0;
+  const shouldAdvanceWatermark = !customDateMode || !prevLatestTs || newestTs >= prevLatestTs;
+
   await saveObservation(initialObs);
   await upsertProcessingJob(job);
   await upsertProperty({
@@ -867,52 +1154,73 @@ export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions)
     latestStatus: 'PROCESSING',
     latestSuitability: suitability.status,
     latestObservationId: initialObs.observationId,
-    latestSceneId: newestScene.id,
-    latestAcquisitionAt: newestScene.datetime,
+    latestSceneId: shouldAdvanceWatermark ? newestScene.id : property.latestSceneId,
+    latestAcquisitionAt: shouldAdvanceWatermark ? newestScene.datetime : property.latestAcquisitionAt,
     monitoringConfig: { ...property.monitoringConfig, lastCheckedAt: new Date().toISOString() },
     updatedAt: new Date().toISOString(),
   });
 
   const runJob = async (): Promise<{ observation: LandWatchObservation; job: LandWatchProcessingJob }> => {
-    const runningJob: LandWatchProcessingJob = {
+    const completedStages: MonitoringJobStage[] = ['validating_property', 'checking_availability'];
+    let currentJob: LandWatchProcessingJob = {
       ...job,
       status: 'running',
+      stage: 'retrieving_imagery',
+      stageLabel: 'Retrieving Before & After satellite imagery',
+      progressPct: 22,
+      stagesCompleted: [...completedStages],
       startedAt: new Date().toISOString(),
     };
-    await upsertProcessingJob(runningJob);
+    const updateStage = async (stage: MonitoringJobStage, stageLabel: string, progressPct: number) => {
+      if (currentJob.stage && !completedStages.includes(currentJob.stage) && currentJob.stage !== stage) {
+        completedStages.push(currentJob.stage);
+      }
+      currentJob = {
+        ...currentJob,
+        stage,
+        stageLabel,
+        progressPct,
+        stagesCompleted: [...completedStages],
+      };
+      await upsertProcessingJob(currentJob).catch(() => {});
+    };
 
-    const output = await executor.execute({
-      property,
-      beforeScene: baselineScene,
-      afterScene: newestScene,
-      requestedModel: opts.requestedModel,
-    });
+    try {
+      await upsertProcessingJob(currentJob);
 
-    const isUncertain =
-      !output.ok ||
-      output.coRegistrationStatus === 'FAILED' ||
-      output.coRegistrationStatus === 'POOR' ||
-      output.confidence === null ||
-      output.confidence < 0.4;
+      const output = await executor.execute({
+        property,
+        beforeScene: baselineScene,
+        afterScene: newestScene,
+        requestedModel: opts.requestedModel,
+        onProgress: updateStage,
+      });
 
-    const changedPct = output.changedPct ?? 0;
-    const thresholdMet =
-      !isUncertain &&
-      changedPct >= 2.0 &&
-      (output.confidence ?? 0) >= property.monitoringConfig.alertMinConfidence;
+      const isUncertain =
+        !output.ok ||
+        output.coRegistrationStatus === 'FAILED' ||
+        output.coRegistrationStatus === 'POOR' ||
+        output.confidence === null ||
+        output.confidence < 0.4;
 
-    const finalLifecycle: ObservationLifecycleStatus = isUncertain
-      ? 'INCONCLUSIVE'
-      : thresholdMet
-        ? 'POSSIBLE_CHANGE'
-        : 'ANALYSIS_COMPLETE';
+      const changedPct = output.changedPct ?? 0;
+      const thresholdMet =
+        !isUncertain &&
+        changedPct >= 2.0 &&
+        (output.confidence ?? 0) >= property.monitoringConfig.alertMinConfidence;
 
-    let alertId: string | null = null;
-    if (
-      finalLifecycle === 'POSSIBLE_CHANGE' &&
-      suitability.canEmitAutomatedAlerts &&
-      (output.coRegistrationStatus === 'GOOD' || output.coRegistrationStatus === 'ACCEPTABLE')
-    ) {
+      const finalLifecycle: ObservationLifecycleStatus = isUncertain
+        ? 'INCONCLUSIVE'
+        : thresholdMet
+          ? 'POSSIBLE_CHANGE'
+          : 'ANALYSIS_COMPLETE';
+
+      let alertId: string | null = null;
+      if (
+        finalLifecycle === 'POSSIBLE_CHANGE' &&
+        suitability.canEmitAutomatedAlerts &&
+        (output.coRegistrationStatus === 'GOOD' || output.coRegistrationStatus === 'ACCEPTABLE')
+      ) {
       const box = output.candidateBoxes?.[0] || { x0: 0.28, y0: 0.28, x1: 0.72, y1: 0.72 };
       const { polygon: affectedPolygon, areaM2: boxAreaM2 } = normGridBoxToGeoJsonPolygon(property.metrics.bbox, box);
       const { boundaryRelation, distanceFromBoundaryM } = classifyChangePolygonBoundaryRelation(
@@ -1082,73 +1390,133 @@ export async function runPropertyMonitoringCheck(opts: MonitoringTriggerOptions)
       }
     }
 
-    const updatedObs: LandWatchObservation = {
-      ...initialObs,
-      lifecycleStatus: finalLifecycle,
-      lifecycleDescription: LIFECYCLE_DESCRIPTIONS[finalLifecycle],
-      coRegistrationStatus: output.coRegistrationStatus,
-      processingStatus: output.ok ? 'completed' : 'failed',
-      qualityIndicators: {
-        ...initialObs.qualityIndicators,
-        validOverlapPct: output.validOverlapPct ?? initialObs.qualityIndicators.aoiCoveragePct,
-        rmsePixels: output.rmsePixels,
-      },
-      confidence: output.confidence,
-      uncertainty: output.uncertainty,
-      beforeImageUrl: output.beforeImageUrl ?? initialObs.beforeImageUrl,
-      afterImageUrl: output.afterImageUrl ?? initialObs.afterImageUrl,
-      alignedBeforeUrl: output.alignedBeforeUrl ?? null,
-      alignedAfterUrl: output.alignedAfterUrl ?? null,
-      heatmapUrl: output.heatmapUrl ?? null,
-      plainSummary: output.plainSummary,
-      changeBreakdown: output.changeBreakdown,
-      changeSummary: output.ok
-        ? {
-            changedAreaM2: output.changedAreaM2,
-            changedPct: output.changedPct,
-            methodologyNote: `${modelCheck.provenance.modelName} (${newestScene.platform} ${gsdMeters}m GSD)`,
-            legalDisclaimer: LANDWATCH_BOUNDARY_DISCLAIMER,
-          }
-        : null,
-      sparkJobId: output.sparkJobId,
-      sparkStatus: output.sparkStatus ?? null,
-      sparkError: output.sparkError ?? null,
-      alertId,
-      errorDetail: output.error || null,
-      updatedAt: new Date().toISOString(),
-    };
+      const updatedObs: LandWatchObservation = {
+        ...initialObs,
+        lifecycleStatus: finalLifecycle,
+        lifecycleDescription: LIFECYCLE_DESCRIPTIONS[finalLifecycle],
+        coRegistrationStatus: output.coRegistrationStatus,
+        processingStatus: output.ok ? 'completed' : 'failed',
+        qualityIndicators: {
+          ...initialObs.qualityIndicators,
+          validOverlapPct: output.validOverlapPct ?? initialObs.qualityIndicators.aoiCoveragePct,
+          rmsePixels: output.rmsePixels,
+        },
+        confidence: output.confidence,
+        uncertainty: output.uncertainty,
+        beforeImageUrl: output.beforeImageUrl ?? initialObs.beforeImageUrl,
+        afterImageUrl: output.afterImageUrl ?? initialObs.afterImageUrl,
+        alignedBeforeUrl: output.alignedBeforeUrl ?? null,
+        alignedAfterUrl: output.alignedAfterUrl ?? null,
+        heatmapUrl: output.heatmapUrl ?? null,
+        plainSummary: output.plainSummary,
+        changeBreakdown: output.changeBreakdown,
+        changeSummary: output.ok
+          ? {
+              changedAreaM2: output.changedAreaM2,
+              changedPct: output.changedPct,
+              methodologyNote: `${modelCheck.provenance.modelName} (${newestScene.platform} ${gsdMeters}m GSD)`,
+              legalDisclaimer: LANDWATCH_BOUNDARY_DISCLAIMER,
+            }
+          : null,
+        sparkJobId: output.sparkJobId,
+        sparkStatus: output.sparkStatus ?? null,
+        sparkError: output.sparkError ?? null,
+        alertId,
+        failureCode: !output.ok
+          ? (output.coRegistrationStatus === 'FAILED' || output.coRegistrationStatus === 'POOR'
+              ? 'CO_REGISTRATION_FAILED'
+              : 'AI_MODEL_FAILURE')
+          : null,
+        errorRemediation: !output.ok
+          ? 'Verify cloud-free imagery or try slightly adjusted Before/After dates or Sentinel-1 SAR.'
+          : null,
+        errorDetail: output.error || null,
+        updatedAt: new Date().toISOString(),
+      };
 
-    const finishedJob: LandWatchProcessingJob = {
-      ...runningJob,
-      status: output.ok ? 'completed' : 'failed',
-      sparkJobId: output.sparkJobId,
-      error: output.error || null,
-      finishedAt: new Date().toISOString(),
-    };
+      await updateStage('saving_results', 'Saving monitoring results and audit record', 92);
 
-    await saveObservation(updatedObs);
-    await upsertProcessingJob(finishedJob);
-    const cadenceMs =
-      property.monitoringConfig.cadence === 'daily'
-        ? 24 * 3600_000
-        : property.monitoringConfig.cadence === 'on_new_pass'
-          ? 3 * 24 * 3600_000
-          : 7 * 24 * 3600_000;
+      const finishedJob: LandWatchProcessingJob = {
+        ...currentJob,
+        status: output.ok ? 'completed' : 'failed',
+        stage: output.ok ? 'completed' : 'failed',
+        stageLabel: output.ok ? 'Monitoring analysis completed' : (output.error || 'Analysis did not pass quality gate'),
+        progressPct: 100,
+        stagesCompleted: Array.from(
+          new Set<MonitoringJobStage>([
+            ...completedStages,
+            'retrieving_imagery',
+            'preparing_images',
+            'running_analysis',
+            'calculating_area',
+            'saving_results',
+            'generating_report',
+          ]),
+        ),
+        failureCode: updatedObs.failureCode ?? null,
+        sparkJobId: output.sparkJobId,
+        error: output.error || null,
+        finishedAt: new Date().toISOString(),
+      };
 
-    await upsertProperty({
-      ...property,
-      baselineSceneId: property.baselineSceneId || baselineScene.id,
-      baselineAcquisitionDate: property.baselineAcquisitionDate || baselineScene.datetime,
-      nextScheduledCheckAt: new Date(Date.now() + cadenceMs).toISOString(),
-      latestStatus: finalLifecycle,
-      latestSuitability: suitability.status,
-      latestObservationId: updatedObs.observationId,
-      latestSceneId: newestScene.id,
-      latestAcquisitionAt: newestScene.datetime,
-      updatedAt: new Date().toISOString(),
-    });
+      await saveObservation(updatedObs);
+      await upsertProcessingJob(finishedJob);
+      const cadenceMs =
+        property.monitoringConfig.cadence === 'daily'
+          ? 24 * 3600_000
+          : property.monitoringConfig.cadence === 'on_new_pass'
+            ? 3 * 24 * 3600_000
+            : 7 * 24 * 3600_000;
 
-    return { observation: updatedObs, job: finishedJob };
+      await upsertProperty({
+        ...property,
+        baselineSceneId: property.baselineSceneId || baselineScene.id,
+        baselineAcquisitionDate: property.baselineAcquisitionDate || baselineScene.datetime,
+        nextScheduledCheckAt: new Date(Date.now() + cadenceMs).toISOString(),
+        latestStatus: finalLifecycle,
+        latestSuitability: suitability.status,
+        latestObservationId: updatedObs.observationId,
+        latestSceneId: shouldAdvanceWatermark ? newestScene.id : property.latestSceneId,
+        latestAcquisitionAt: shouldAdvanceWatermark ? newestScene.datetime : property.latestAcquisitionAt,
+        updatedAt: new Date().toISOString(),
+      });
+
+      return { observation: updatedObs, job: finishedJob };
+    } catch (jobErr) {
+      const msg = jobErr instanceof Error ? jobErr.message : 'Monitoring job failed unexpectedly.';
+      const isDbErr = /mongo|tls|ssl|database|schema|write/i.test(msg);
+      const failedObs: LandWatchObservation = {
+        ...initialObs,
+        lifecycleStatus: 'INCONCLUSIVE',
+        lifecycleDescription: LIFECYCLE_DESCRIPTIONS.INCONCLUSIVE,
+        processingStatus: 'failed',
+        failureCode: isDbErr ? 'DATABASE_WRITE_FAILED' : 'AI_MODEL_FAILURE',
+        errorRemediation: isDbErr
+          ? 'Could not persist results to database. Check MongoDB connection health and retry.'
+          : 'Satellite analysis worker failed on this pass. Retry check or select another date pair.',
+        errorDetail: msg,
+        updatedAt: new Date().toISOString(),
+      };
+      const failedJob: LandWatchProcessingJob = {
+        ...currentJob,
+        status: 'failed',
+        stage: 'failed',
+        stageLabel: msg,
+        progressPct: currentJob.progressPct ?? 50,
+        failureCode: failedObs.failureCode ?? 'AI_MODEL_FAILURE',
+        error: msg,
+        finishedAt: new Date().toISOString(),
+      };
+      await saveObservation(failedObs).catch(() => {});
+      await upsertProcessingJob(failedJob).catch(() => {});
+      await upsertProperty({
+        ...property,
+        latestStatus: 'INCONCLUSIVE',
+        latestObservationId: failedObs.observationId,
+        updatedAt: new Date().toISOString(),
+      }).catch(() => {});
+      return { observation: failedObs, job: failedJob };
+    }
   };
 
   if (opts.runInlineForTest) {
@@ -1188,6 +1556,8 @@ function buildObservationSkeleton(params: {
   afterImageUrl?: string | null;
   processingJobId?: string | null;
   isNewAcquisitionConfirmed: boolean;
+  failureCode?: MonitoringFailureCode | null;
+  errorRemediation?: string | null;
   errorDetail: string | null;
 }): LandWatchObservation {
   const now = new Date().toISOString();
@@ -1247,6 +1617,8 @@ function buildObservationSkeleton(params: {
     sparkJobId: null,
     alertId: null,
     isNewAcquisitionConfirmed: params.isNewAcquisitionConfirmed,
+    failureCode: params.failureCode ?? null,
+    errorRemediation: params.errorRemediation ?? null,
     errorDetail: params.errorDetail,
     createdAt: now,
     updatedAt: now,

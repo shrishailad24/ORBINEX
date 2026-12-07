@@ -12,7 +12,7 @@ export async function GET(request?: Request) {
   }
 
   const [workerHealth, lakeArtifacts] = await Promise.all([
-    runResearchWorker('spark_health', {}, 25_000),
+    runResearchWorker('spark_health', {}, 45_000),
     checkSparkLakeArtifacts(),
   ]);
 

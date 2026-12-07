@@ -13,7 +13,7 @@ export async function GET(request?: Request) {
   }
 
   try {
-    const health = await runGeeWorker('health', {}, 15_000);
+    const health = await runGeeWorker('health', {}, 30_000);
     const pilotAoi = getDhubriPilotAoi();
     const statusCode = health.ok ? 200 : 200; // Health returns 200 JSON describing optional GEE readiness cleanly
     return NextResponse.json(

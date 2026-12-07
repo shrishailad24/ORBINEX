@@ -599,6 +599,33 @@ def build_pdf_report(config, output_pdf_path):
             "<b>NOTICE:</b> Neither historical nor comparison observations passed validation. Change-detection statistics, transition matrices, and delta heatmaps are disabled to prevent unverified or fabricated outputs.",
             style_body
         ))
+        findings_list = chg.get('findings') if isinstance(chg.get('findings'), list) else []
+        limitation_text = chg.get('limitations') or (
+            "Observations could not be retrieved or verified for this AOI/date window. "
+            "No spectral differencing, area transition matrix, or encroachment claim can be derived until calibrated Level-2A optical or RTC SAR imagery is available."
+        )
+        rec_text = ai.get('recommendations') or (
+            "Verify provider credentials (for example Google Earth Engine GEE_PROJECT_ID or Copernicus/STAC tokens), widen the seasonal search window, lower cloud-masking thresholds where justified, or upload georeferenced imagery before re-running analysis."
+        )
+        guidance_rows = [
+            [Paragraph("<b>DIAGNOSTIC FIELD</b>", style_meta_k), Paragraph("<b>EVIDENCE & RECOVERY GUIDANCE</b>", style_meta_k)],
+            [Paragraph("Availability Findings", style_body), Paragraph("; ".join(str(x) for x in findings_list) if findings_list else "Zero validated scenes matched request parameters.", style_body)],
+            [Paragraph("Methodological Limitations", style_body), Paragraph(str(limitation_text), style_body)],
+            [Paragraph("Recommended Next Steps", style_body), Paragraph(str(rec_text), style_body)],
+            [Paragraph("Fail-Closed Gate", style_body), Paragraph(f"PROVENANCE: {provenance_badge} | MODALITY: {sensor_modality} | TIMESTAMP: {now_str}", style_body)],
+        ]
+        t_guidance = Table(guidance_rows, colWidths=[1.8 * inch, 5.6 * inch])
+        t_guidance.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#F1F5F9')),
+            ('BACKGROUND', (0, 1), (-1, -1), BG_LIGHT),
+            ('BOX', (0, 0), (-1, -1), 1, BORDER_COLOR),
+            ('INNERGRID', (0, 0), (-1, -1), 0.5, BORDER_COLOR),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        story.append(Spacer(1, 10))
+        story.append(Paragraph("LIMITATIONS, PROVENANCE & RECOVERY CHECKLIST", style_heading))
+        story.append(t_guidance)
         doc.build(story, canvasmaker=NumberedCanvas)
         return output_pdf_path
 

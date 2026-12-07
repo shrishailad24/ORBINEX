@@ -307,10 +307,38 @@ export interface LandWatchObservation {
   sparkError?: string | null;
   alertId: string | null;
   isNewAcquisitionConfirmed: boolean;
+  failureCode?: MonitoringFailureCode | null;
+  errorRemediation?: string | null;
   errorDetail: string | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export type MonitoringJobStage =
+  | 'validating_property'
+  | 'checking_availability'
+  | 'retrieving_imagery'
+  | 'preparing_images'
+  | 'running_analysis'
+  | 'calculating_area'
+  | 'saving_results'
+  | 'generating_report'
+  | 'completed'
+  | 'failed';
+
+export type MonitoringFailureCode =
+  | 'NO_IMAGERY_FOUND'
+  | 'CLOUD_COVER_TOO_HIGH'
+  | 'PROVIDER_UNAVAILABLE'
+  | 'INVALID_BOUNDARY'
+  | 'INVALID_DATE_RANGE'
+  | 'AUTH_FAILED'
+  | 'BACKEND_UNAVAILABLE'
+  | 'AI_MODEL_FAILURE'
+  | 'DATABASE_WRITE_FAILED'
+  | 'CO_REGISTRATION_FAILED'
+  | 'DUPLICATE_JOB'
+  | 'UNSUITABLE_RESOLUTION';
 
 export interface LandWatchProcessingJob {
   jobId: string;
@@ -321,6 +349,16 @@ export interface LandWatchProcessingJob {
   idempotencyKey: string;
   jobType: 'landwatch_observation' | 'landwatch_scheduled_sweep';
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  stage?: MonitoringJobStage;
+  stageLabel?: string;
+  progressPct?: number;
+  stagesCompleted?: MonitoringJobStage[];
+  failureCode?: MonitoringFailureCode | null;
+  requestedDates?: {
+    beforeDate: string | null;
+    afterDate: string | null;
+    windowDays: number;
+  };
   executionBackend: 'async_worker' | 'spark_local';
   sparkJobId: string | null;
   beforeSceneId: string | null;

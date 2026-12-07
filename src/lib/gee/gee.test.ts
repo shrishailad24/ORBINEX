@@ -253,14 +253,18 @@ print(json.dumps({"verified": True}))
     expect(STUDIO_LAYER_CATALOG.some((l) => l.id === 'sentinel-1')).toBe(true);
     expect(STUDIO_LAYER_CATALOG.some((l) => l.id === 'landsat')).toBe(true);
 
-    const noKeyCesium = getCesiumViewerMode('');
+    const noKeyCesium = getCesiumViewerMode('', '');
     expect(noKeyCesium.mode).toBe('open_globe_fallback');
     expect(noKeyCesium.hasGoogleTilesKey).toBe(false);
+    expect(noKeyCesium.hasCesiumIonToken).toBe(false);
     expect(noKeyCesium.setupMessage).toContain('NEXT_PUBLIC_GOOGLE_MAPS_TILE_API_KEY');
+    expect(noKeyCesium.setupMessage).toContain('NEXT_PUBLIC_CESIUM_ION_TOKEN');
     expect(noKeyCesium.policyNotice).toContain('NEVER be used');
 
-    const withKeyCesium = getCesiumViewerMode('test-restricted-maps-tile-key');
+    const withKeyCesium = getCesiumViewerMode('test-restricted-maps-tile-key', 'test-cesium-ion-token');
     expect(withKeyCesium.mode).toBe('google_photorealistic_3d');
+    expect(withKeyCesium.hasCesiumIonToken).toBe(true);
+    expect(withKeyCesium.setupMessage).toBeNull();
     expect(withKeyCesium.attributionNotice).toContain('Google');
 
     const noCredsUi = classifyGeePanelState({
