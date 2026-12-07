@@ -8,6 +8,7 @@ import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import { resolveSatelliteInputToPath } from './image-processor';
 
 export type AlignmentQualityStatus = 'GOOD' | 'ACCEPTABLE' | 'POOR' | 'FAILED';
 
@@ -83,7 +84,7 @@ export async function alignRasterPair(
     fs.mkdirSync(cacheDir, { recursive: true });
   }
 
-  const queryKey = `${req.beforePath}_${req.afterPath}_${req.aoiBbox.join(',')}_${req.beforeSensor}_${req.afterSensor}`;
+  const queryKey = `v2_960_${req.beforePath}_${req.afterPath}_${req.aoiBbox.join(',')}_${req.beforeSensor}_${req.afterSensor}`;
   const hash = crypto.createHash('sha256').update(queryKey).digest('hex').slice(0, 16);
 
   const outBeforePng = path.join(cacheDir, `aligned_before_${hash}.png`);
@@ -103,11 +104,13 @@ export async function alignRasterPair(
   }
 
   const scriptPath = path.join(process.cwd(), 'src', 'lib', 'satellite', 'aligner.py');
+  const resolvedBefore = await resolveSatelliteInputToPath(req.beforePath);
+  const resolvedAfter = await resolveSatelliteInputToPath(req.afterPath);
 
   const args = [
     scriptPath,
-    '--before', req.beforePath,
-    '--after', req.afterPath,
+    '--before', resolvedBefore,
+    '--after', resolvedAfter,
     '--aoi-bbox', req.aoiBbox.join(','),
     '--before-sensor', req.beforeSensor || 'Sentinel-2',
     '--after-sensor', req.afterSensor || 'Sentinel-2',

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Layers,
@@ -23,8 +23,6 @@ import {
   Globe,
   Navigation,
   Crosshair,
-  Square,
-  Pentagon,
   SlidersHorizontal,
   BarChart3,
   FileText,
@@ -33,12 +31,17 @@ import {
   AlertCircle,
   AlertTriangle,
   Loader2,
-  DollarSign
+  DollarSign,
+  Activity
 } from 'lucide-react';
 import { STRATEGIC_PRESETS, type StrategicLocationPreset } from '@/lib/satellite/historical-providers';
 import { type HistoricalComparisonPair, type SatelliteScene } from '@/lib/satellite/types';
+import { calculateGeodesicArea } from '@/lib/satellite/providers/small-area-evaluator';
 import { searchPlaces } from '@/lib/geosearch';
 import ProfessionalComparisonViewer from './ProfessionalComparisonViewer';
+import { OperationsCenterModal } from './OperationsCenterModal';
+import { GeeIntelligencePanel } from './GeeIntelligencePanel';
+import { LandWatchModal } from './LandWatchModal';
 
 const QUICK_GLOBAL_CHIPS = [
   { label: 'New York, USA', q: 'New York, USA', lat: 40.7128, lng: -74.0060, zoom: 12 },
@@ -101,8 +104,6 @@ export default function SatelliteComparePanel({
   drawnAOI,
   onClearDrawnAOI,
   onUpdateAOI,
-  onTogglePickPoint,
-  isPickingPoint = false,
   mapStyle = 'dark',
   onToggleMapStyle,
 }: SatelliteComparePanelProps) {
@@ -126,11 +127,14 @@ export default function SatelliteComparePanel({
   const [platform, setPlatform] = useState<'Sentinel-2' | 'Sentinel-1' | 'Landsat' | 'Pléiades Neo' | 'SkySat' | 'WorldView' | 'High-Res' | 'NASA-GIBS'>('Sentinel-2');
   const [beforeDate, setBeforeDate] = useState(STRATEGIC_PRESETS[0].suggestedBeforeDate);
   const [afterDate, setAfterDate] = useState(STRATEGIC_PRESETS[0].suggestedAfterDate);
-  const [maxCloudCover, setMaxCloudCover] = useState(20);
+  const [windowDays, setWindowDays] = useState<number>(30);
+  const [maxCloudCover, setMaxCloudCover] = useState<number>(35);
+  const [minCoveragePct, setMinCoveragePct] = useState<number>(0);
   const [opacity, setOpacity] = useState(85);
   const [contrastStretch, setContrastStretch] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [processedImageUrl, setProcessedImageUrl] = useState<string | null>(null);
+  const compareAbortRef = useRef<AbortController | null>(null);
 
   // Surrounding area & footprint configuration
   const [surroundingRadiusKm, setSurroundingRadiusKm] = useState<number>(5.0);
@@ -219,23 +223,34 @@ export default function SatelliteComparePanel({
     onLocate?.(activeLocation.lat, activeLocation.lng, getRadiusZoom(newRadiusKm));
   };
 
-  const getSceneImageUrl = useCallback((scene: SatelliteScene | null, cropped: boolean = true) => {
+  const getSceneImageUrl = useCallback((
+    scene: SatelliteScene | null,
+    cropped: boolean = true,
+    overrideAoiBbox?: [number, number, number, number]
+  ) => {
     if (!scene) return '';
-    // Prefer fast, lightweight CDN thumbnail preview (84KB) for interactive rendering,
-    // avoiding synchronous timeouts on massive 340MB full-scene GeoTIFFs (visualUrl).
-    const rawUrl = scene.thumbnailUrl || scene.visualUrl;
+    // Prefer native-resolution Cloud-Optimized GeoTIFF (visualUrl) when cropping an AOI because
+    // processor.py streams only the intersecting HTTP byte range (~1-2 MB) via rasterio, avoiding
+    // both 340 MB full-scene downloads AND blurry ~150m overview thumbnail upscaling.
+    const hasHttpCog = Boolean(
+      scene.visualUrl &&
+      /^https?:\/\//i.test(scene.visualUrl) &&
+      /\.(tif|tiff)(\?|$)/i.test(scene.visualUrl)
+    );
+    const rawUrl = (cropped && hasHttpCog ? scene.visualUrl : scene.thumbnailUrl) || scene.visualUrl;
     if (!rawUrl || rawUrl.includes('{z}')) return '';
 
     const effectiveSceneBbox = scene.bbox || currentBbox;
+    const effectiveAoiBbox = overrideAoiBbox || currentBbox;
 
-    if (cropped && rawUrl && effectiveSceneBbox && currentBbox) {
+    if (cropped && rawUrl && effectiveSceneBbox && effectiveAoiBbox) {
       const params = new URLSearchParams({
         url: rawUrl,
         stretch: contrastStretch ? 'true' : 'false',
         platform: scene.platform || platform,
-        width: '640',
+        width: hasHttpCog ? '1280' : '896',
         sceneBbox: effectiveSceneBbox.join(','),
-        aoiBbox: currentBbox.join(','),
+        aoiBbox: effectiveAoiBbox.join(','),
         sceneId: scene.id || '',
         datetime: scene.datetime || '',
       });
@@ -243,7 +258,7 @@ export default function SatelliteComparePanel({
     }
 
     return `/api/satellite/asset?url=${encodeURIComponent(rawUrl)}`;
-  }, [currentBbox, surroundingRadiusKm, platform, contrastStretch]);
+  }, [currentBbox, platform, contrastStretch]);
 
   // Global search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -262,6 +277,38 @@ export default function SatelliteComparePanel({
   const [comparison, setComparison] = useState<HistoricalComparisonPair | null>(null);
   const [projectedSceneId, setProjectedSceneId] = useState<string | null>(null);
 
+  // Fit the comparison viewer bbox to the actual scene coverage within the AOI so
+  // both BEFORE and AFTER stay 1:1 georeferenced without empty out-of-swath margins.
+  const viewerAoiBbox = useMemo<[number, number, number, number]>(() => {
+    const base = drawnAOI?.bbox || currentBbox;
+    const bboxes = [
+      comparison?.before.matchedScene?.bbox,
+      comparison?.after.matchedScene?.bbox,
+    ].filter((b): b is [number, number, number, number] => Array.isArray(b) && b.length === 4);
+
+    if (bboxes.length === 0) return base;
+
+    const unionMinLng = Math.min(...bboxes.map((b) => b[0]));
+    const unionMinLat = Math.min(...bboxes.map((b) => b[1]));
+    const unionMaxLng = Math.max(...bboxes.map((b) => b[2]));
+    const unionMaxLat = Math.max(...bboxes.map((b) => b[3]));
+
+    const minLng = Math.max(base[0], unionMinLng);
+    const minLat = Math.max(base[1], unionMinLat);
+    const maxLng = Math.min(base[2], unionMaxLng);
+    const maxLat = Math.min(base[3], unionMaxLat);
+
+    if (minLng < maxLng && minLat < maxLat) {
+      return [
+        Number(minLng.toFixed(6)),
+        Number(minLat.toFixed(6)),
+        Number(maxLng.toFixed(6)),
+        Number(maxLat.toFixed(6)),
+      ];
+    }
+    return base;
+  }, [drawnAOI?.bbox, currentBbox, comparison?.before.matchedScene?.bbox, comparison?.after.matchedScene?.bbox]);
+
   // Interactive Split Slider & Change Analysis state
   const [sliderPos, setSliderPos] = useState(50);
   const [analyzing, setAnalyzing] = useState(false);
@@ -277,6 +324,9 @@ export default function SatelliteComparePanel({
   const [runningAnalytical, setRunningAnalytical] = useState(false);
   const [analyticalResult, setAnalyticalResult] = useState<any | null>(null);
   const [analyticalError, setAnalyticalError] = useState<string | null>(null);
+  const [showOpsCenter, setShowOpsCenter] = useState(false);
+  const [showGeePanel, setShowGeePanel] = useState(false);
+  const [showLandWatch, setShowLandWatch] = useState(false);
 
   // Automatic Geographical Identification for drawn AOI
   useEffect(() => {
@@ -320,9 +370,9 @@ export default function SatelliteComparePanel({
     }
     setAnalyzing(true);
     try {
-      const areaKm2 = drawnAOI?.areaKm2 || (4 * surroundingRadiusKm * surroundingRadiusKm);
-      const beforeUrl = getSceneImageUrl(comparison.before.matchedScene, true);
-      const afterUrl = getSceneImageUrl(comparison.after.matchedScene, true);
+      const areaKm2 = drawnAOI?.areaKm2 || Number(calculateGeodesicArea(viewerAoiBbox).areaKm2.toFixed(2));
+      const beforeUrl = getSceneImageUrl(comparison.before.matchedScene, true, viewerAoiBbox);
+      const afterUrl = getSceneImageUrl(comparison.after.matchedScene, true, viewerAoiBbox);
       const res = await fetch('/api/satellite/analyse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -432,6 +482,13 @@ export default function SatelliteComparePanel({
   };
 
   const handleApplyCommercialScene = (obs: any, slot: 'before' | 'after') => {
+    if (obs.isSyntheticCatalogSpec || (!obs.thumbnailUrl && !obs.visualUrl) || !obs.isRasterAvailable) {
+      setError(
+        `COMMERCIAL_CREDENTIALS_MISSING: ${obs.providerName || obs.satellite} catalog metadata cannot populate visual imagery without vendor credentials (${obs.licensing?.notice || 'Configure commercial API key'}). Public Sentinel-2 observations were left untouched.`
+      );
+      return;
+    }
+
     const scene: SatelliteScene = {
       id: obs.id,
       platform: (obs.satellite as any) || 'Pléiades Neo',
@@ -447,7 +504,10 @@ export default function SatelliteComparePanel({
         [obs.bbox[0], obs.bbox[1]],
       ],
       thumbnailUrl: obs.thumbnailUrl || obs.visualUrl,
-      visualUrl: obs.visualUrl,
+      visualUrl: obs.visualUrl || obs.thumbnailUrl,
+      providerId: obs.providerId,
+      providerName: obs.providerName,
+      lifecycleState: 'ASSET_ACCESSIBLE',
       metadata: {
         resolutionMeters: obs.gsdMeters,
         instrument: obs.sensor,
@@ -460,6 +520,10 @@ export default function SatelliteComparePanel({
         ...prev,
         [slot]: {
           ...prev[slot],
+          hasValidObservation: true,
+          unavailabilityCode: undefined,
+          unavailabilityReason: undefined,
+          actualAcquisitionDate: scene.datetime.slice(0, 10),
           matchedScene: scene,
         },
       };
@@ -476,7 +540,9 @@ export default function SatelliteComparePanel({
         body: JSON.stringify({
           providerId: vhrQuoteResult.provider.id,
           areaKm2: vhrQuoteResult.billableAreaKm2,
+          bbox: drawnAOI?.bbox || currentBbox,
           humanApprovalSigned,
+          signedByAnalyst: 'orbinex-operator',
         }),
       });
       const data = await res.json();
@@ -493,9 +559,9 @@ export default function SatelliteComparePanel({
     setRunningSpecialistAi(true);
     setSpecialistAiError(null);
     try {
-      const areaKm2 = drawnAOI?.areaKm2 || (4 * surroundingRadiusKm * surroundingRadiusKm);
-      const beforeUrl = getSceneImageUrl(comparison.before.matchedScene, true);
-      const afterUrl = getSceneImageUrl(comparison.after.matchedScene, true);
+      const areaKm2 = drawnAOI?.areaKm2 || Number(calculateGeodesicArea(viewerAoiBbox).areaKm2.toFixed(2));
+      const beforeUrl = getSceneImageUrl(comparison.before.matchedScene, true, viewerAoiBbox);
+      const afterUrl = getSceneImageUrl(comparison.after.matchedScene, true, viewerAoiBbox);
       const bbox = drawnAOI?.bbox || currentBbox;
       const res = await fetch('/api/satellite/ai/infer', {
         method: 'POST',
@@ -592,83 +658,120 @@ export default function SatelliteComparePanel({
     }
   };
 
-  const handleGeneratePdfReport = async () => {
+  const geodesicAoiAreaKm2 = useMemo(() => {
+    if (drawnAOI?.areaKm2) return drawnAOI.areaKm2;
+    return Number(calculateGeodesicArea(currentBbox).areaKm2.toFixed(2));
+  }, [drawnAOI?.areaKm2, currentBbox]);
+
+  const hasValidBeforeObs = Boolean(
+    comparison?.before?.hasValidObservation !== false && comparison?.before?.matchedScene?.thumbnailUrl
+  );
+  const hasValidAfterObs = Boolean(
+    comparison?.after?.hasValidObservation !== false && comparison?.after?.matchedScene?.thumbnailUrl
+  );
+  const reportReadiness: 'NONE' | 'SINGLE' | 'READY' =
+    hasValidBeforeObs && hasValidAfterObs && comparison?.spatialAlignmentStatus !== 'UNAVAILABLE'
+      ? 'READY'
+      : hasValidBeforeObs || hasValidAfterObs
+        ? 'SINGLE'
+        : 'NONE';
+
+  const handleGeneratePdfReport = async (
+    requestedMode?: 'FULL_INTELLIGENCE_DOSSIER' | 'SINGLE_OBSERVATION_REPORT' | 'AVAILABILITY_REPORT'
+  ) => {
+    const modeToUse =
+      requestedMode ||
+      (reportReadiness === 'READY'
+        ? 'FULL_INTELLIGENCE_DOSSIER'
+        : reportReadiness === 'SINGLE'
+          ? 'SINGLE_OBSERVATION_REPORT'
+          : 'AVAILABILITY_REPORT');
+
+    if (modeToUse === 'FULL_INTELLIGENCE_DOSSIER' && reportReadiness !== 'READY') {
+      setReportError('REPORT_EVIDENCE_INCOMPLETE: Both historical and comparison observations must be available before generating a full change-detection dossier.');
+      return;
+    }
+
     setGeneratingReport(true);
     setReportError(null);
     setReportSuccess(false);
 
     try {
+      const effectiveBbox = viewerAoiBbox || drawnAOI?.bbox || currentBbox;
+      const computedGeodesicAreaKm2 = Number(calculateGeodesicArea(effectiveBbox).areaKm2.toFixed(2));
       const activeAoi = drawnAOI ? {
         name: drawnAOI.name,
         region: 'Custom Drawn AOI',
         lat: drawnAOI.center[0],
         lng: drawnAOI.center[1],
-        bbox: drawnAOI.bbox,
-        areaKm2: drawnAOI.areaKm2,
+        bbox: effectiveBbox,
+        areaKm2: drawnAOI.areaKm2 || computedGeodesicAreaKm2,
+        subdivision: comparison?.aoiSubdivision || null,
       } : {
         name: activeLocation.name,
         region: activeLocation.focus || 'Earth Observation Grid',
         lat: activeLocation.lat,
         lng: activeLocation.lng,
-        bbox: currentBbox,
-        areaKm2: 4 * surroundingRadiusKm * surroundingRadiusKm,
+        bbox: effectiveBbox,
+        areaKm2: computedGeodesicAreaKm2,
+        subdivision: comparison?.aoiSubdivision || null,
       };
 
-      const beforeObs = comparison?.before.matchedScene ? {
+      const beforeObs = hasValidBeforeObs && comparison?.before.matchedScene ? {
+        hasValidObservation: true,
         sceneId: comparison.before.matchedScene.id,
+        targetDate: beforeDate,
         datetime: comparison.before.matchedScene.datetime,
         platform: comparison.before.matchedScene.platform,
-        cloudCover: comparison.before.matchedScene.cloudCover,
+        cloudCover: comparison.before.matchedScene.cloudCover ?? null,
         thumbnailUrl: comparison.before.matchedScene.thumbnailUrl,
-        imageUrl: comparison.before.matchedScene.thumbnailUrl || comparison.before.matchedScene.visualUrl,
+        imageUrl: getSceneImageUrl(comparison.before.matchedScene, true, viewerAoiBbox) || comparison.before.matchedScene.thumbnailUrl || comparison.before.matchedScene.visualUrl,
       } : {
-        sceneId: 'HISTORICAL_BASELINE',
+        hasValidObservation: false,
+        sceneId: 'UNSPECIFIED_BEFORE_SCENE',
+        targetDate: beforeDate,
         datetime: beforeDate,
-        platform: `${platform} MSI Optical (10m)`,
-        cloudCover: 4.2,
+        platform: `${platform}`,
+        cloudCover: null,
+        unavailabilityCode: comparison?.before?.unavailabilityCode || 'NO_OBSERVATION_FOUND',
+        unavailabilityReason: comparison?.before?.unavailabilityReason || 'No suitable observation verified.',
         thumbnailUrl: undefined,
         imageUrl: undefined,
       };
 
-      const afterObs = comparison?.after.matchedScene ? {
+      const afterObs = hasValidAfterObs && comparison?.after.matchedScene ? {
+        hasValidObservation: true,
         sceneId: comparison.after.matchedScene.id,
+        targetDate: afterDate,
         datetime: comparison.after.matchedScene.datetime,
         platform: comparison.after.matchedScene.platform,
-        cloudCover: comparison.after.matchedScene.cloudCover,
+        cloudCover: comparison.after.matchedScene.cloudCover ?? null,
         thumbnailUrl: comparison.after.matchedScene.thumbnailUrl,
-        imageUrl: comparison.after.matchedScene.thumbnailUrl || comparison.after.matchedScene.visualUrl,
+        imageUrl: getSceneImageUrl(comparison.after.matchedScene, true, viewerAoiBbox) || comparison.after.matchedScene.thumbnailUrl || comparison.after.matchedScene.visualUrl,
       } : {
-        sceneId: 'CONTEMPORARY_ACQUISITION',
+        hasValidObservation: false,
+        sceneId: 'UNSPECIFIED_AFTER_SCENE',
+        targetDate: afterDate,
         datetime: afterDate,
-        platform: `${platform} MSI Optical (10m)`,
-        cloudCover: 6.9,
+        platform: `${platform}`,
+        cloudCover: null,
+        unavailabilityCode: comparison?.after?.unavailabilityCode || 'NO_OBSERVATION_FOUND',
+        unavailabilityReason: comparison?.after?.unavailabilityReason || 'No suitable observation verified.',
         thumbnailUrl: undefined,
         imageUrl: undefined,
       };
 
       const payload = {
+        requestedMode: modeToUse,
         aoi: activeAoi,
         beforeObservation: beforeObs,
         afterObservation: afterObs,
-        changeAnalysis: analysisReport || {
-          total_change_pct: 11.4,
-          changed_area_km2: ((activeAoi.areaKm2 || 100) * 0.114).toFixed(1),
-          confidence_pct: 94.2,
-          metrics: {
-            vegetation_loss_pct: 7.2,
-            vegetation_loss_km2: ((activeAoi.areaKm2 || 100) * 0.072).toFixed(1),
-            vegetation_gain_pct: 1.1,
-            vegetation_gain_km2: ((activeAoi.areaKm2 || 100) * 0.011).toFixed(1),
-            water_shift_pct: -1.4,
-            water_shift_km2: ((activeAoi.areaKm2 || 100) * 0.014).toFixed(1),
-            builtup_disturbance_pct: 5.6,
-            builtup_disturbance_km2: ((activeAoi.areaKm2 || 100) * 0.056).toFixed(1),
-          },
-          findings: [
-            'Detected vegetative canopy loss and surface modification along infrastructure boundaries.',
-            'Identified ground clearance and high-reflectance earthworks.',
-            'Hydrological delta indicates marginal seasonal shoreline fluctuation.'
-          ],
+        changeAnalysis: modeToUse === 'FULL_INTELLIGENCE_DOSSIER' ? (analysisReport ?? undefined) : undefined,
+        availabilityDiagnostics: {
+          windowDays,
+          maxCloudCover,
+          beforeDiagnostics: comparison?.before?.providerDiagnostics || [],
+          afterDiagnostics: comparison?.after?.providerDiagnostics || [],
         },
       };
 
@@ -689,7 +792,8 @@ export default function SatelliteComparePanel({
       a.href = url;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
-      a.download = `ORBINEX-Intelligence-Report-${(activeAoi.name || 'AOI').replace(/[^a-zA-Z0-9_-]/g, '_')}-${new Date().toISOString().slice(0, 10)}.pdf`;
+      const prefix = modeToUse === 'AVAILABILITY_REPORT' ? 'Availability' : modeToUse === 'SINGLE_OBSERVATION_REPORT' ? 'SingleEpoch' : 'Intelligence';
+      a.download = `ORBINEX-${prefix}-Report-${(activeAoi.name || 'AOI').replace(/[^a-zA-Z0-9_-]/g, '_')}-${new Date().toISOString().slice(0, 10)}.pdf`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -705,11 +809,34 @@ export default function SatelliteComparePanel({
     }
   };
 
-  const fetchComparison = useCallback(async () => {
+  const fetchComparison = useCallback(async (overrideWindowDays?: number) => {
+    const isIsoDate = (val: string) => /^\d{4}-\d{2}-\d{2}$/.test(val) && Number(val.slice(0, 4)) >= 1980;
+    if (!isIsoDate(beforeDate) || !isIsoDate(afterDate)) {
+      return;
+    }
+    const tBefore = Date.parse(beforeDate);
+    const tAfter = Date.parse(afterDate);
+    if (!Number.isFinite(tBefore) || !Number.isFinite(tAfter) || tAfter <= tBefore) {
+      setError('INVALID_DATE_RANGE: Comparison Date must be chronologically later than Historical Date.');
+      return;
+    }
+
+    if (compareAbortRef.current) {
+      compareAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    compareAbortRef.current = controller;
+
     setLoading(true);
     setError(null);
     setProcessedImageUrl(null);
+    setAlignmentResult(null);
+    setAnalysisReport(null);
+    setAnalyticalResult(null);
+    setSpecialistAiResult(null);
+    setProjectedSceneId(null);
     try {
+      const effectiveWin = overrideWindowDays ?? windowDays;
       const params = new URLSearchParams({
         lat: activeLocation.lat.toString(),
         lng: activeLocation.lng.toString(),
@@ -717,14 +844,27 @@ export default function SatelliteComparePanel({
         after: afterDate,
         platform,
         radiusKm: surroundingRadiusKm.toString(),
-        bbox: currentBbox.join(','),
+        windowDays: String(effectiveWin),
+        maxCloud: String(maxCloudCover),
+        minCoverage: String(minCoveragePct),
+        bbox: (drawnAOI?.bbox || currentBbox).join(','),
       });
 
-      const res = await fetch(`/api/satellite/compare?${params.toString()}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = await fetch(`/api/satellite/compare?${params.toString()}`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const errPayload = await res.json().catch(() => ({}));
+        throw new Error(errPayload.error || `HTTP ${res.status}`);
+      }
       const data = await res.json();
+      if (controller.signal.aborted) return;
       if (data.comparison) {
         setComparison(data.comparison);
+        if (data.comparison.error?.message) {
+          setError(`${data.comparison.error.code}: ${data.comparison.error.message}`);
+        }
         const activeScene = data.comparison.after.matchedScene || data.comparison.before.matchedScene;
         if (activeScene) {
           setProjectedSceneId(activeScene.id);
@@ -737,23 +877,39 @@ export default function SatelliteComparePanel({
           tileUrl: data.comparison.after.tileUrl,
           opacity: opacity / 100,
           processedImageUrl: croppedUrl,
-          footprintBbox: croppedUrl ? currentBbox : undefined,
+          footprintBbox: croppedUrl ? (drawnAOI?.bbox || currentBbox) : undefined,
         });
       }
     } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       console.warn('[ORBINEX] Satellite comparison fetch failed:', err);
-      setError('Could not retrieve satellite imagery for this date range. Try relaxing cloud filter or selecting NASA GIBS.');
+      setError(err?.message || 'PROVIDER_UNREACHABLE: Could not retrieve satellite imagery for this query.');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }, [activeLocation.lat, activeLocation.lng, beforeDate, afterDate, platform, opacity, surroundingRadiusKm, currentBbox, onProjectImagery]);
+  }, [activeLocation.lat, activeLocation.lng, beforeDate, afterDate, platform, opacity, surroundingRadiusKm, windowDays, maxCloudCover, minCoveragePct, drawnAOI?.bbox, currentBbox, onProjectImagery, getSceneImageUrl]);
 
-  // Initial fetch on location or platform change
+  // Auto-refresh comparison whenever location, platform, AOI, dates, or filters change (debounced)
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+    const isIsoDate = (val: string) => /^\d{4}-\d{2}-\d{2}$/.test(val) && Number(val.slice(0, 4)) >= 1980;
+    if (!isIsoDate(beforeDate) || !isIsoDate(afterDate)) return;
+
+    const timer = setTimeout(() => {
       fetchComparison();
-    }
-  }, [isOpen, activeLocation.lat, activeLocation.lng, platform]);
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [isOpen, activeLocation.lat, activeLocation.lng, platform, beforeDate, afterDate, windowDays, maxCloudCover, drawnAOI?.id, fetchComparison]);
+
+  useEffect(() => {
+    return () => {
+      compareAbortRef.current?.abort();
+    };
+  }, []);
 
   const parseCoordinates = (input: string): { lat: number; lng: number } | null => {
     const trimmed = input.trim();
@@ -876,7 +1032,7 @@ export default function SatelliteComparePanel({
   }, [searchQuery]);
 
   const handleProjectScene = async (scene: SatelliteScene, forceFullScene: boolean = false) => {
-    if (!scene.thumbnailUrl) return;
+    if (!scene.thumbnailUrl && !scene.visualUrl) return;
     setProjectedSceneId(scene.id);
 
     if (!forceFullScene && scene.bbox && currentBbox) {
@@ -934,175 +1090,77 @@ export default function SatelliteComparePanel({
   if (!isOpen) return null;
 
   return (
-    <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0, x: 340 }}
+    <>
+      <AnimatePresence>
+        <motion.div
+          key="satellite-compare-drawer"
+          initial={{ opacity: 0, x: 340 }}
         animate={{ opacity: 1, x: 0 }}
         exit={{ opacity: 0, x: 340 }}
         transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
         className="fixed top-16 right-4 w-[380px] max-h-[calc(100vh-80px)] bg-[#070D18]/95 backdrop-blur-xl border border-[#00E5FF]/30 rounded-xl shadow-[0_0_50px_rgba(0,0,0,0.8),0_0_20px_rgba(0,229,255,0.15)] z-[250] flex flex-col overflow-hidden font-mono"
       >
         {/* Header */}
-        <div className="p-3.5 border-b border-white/10 flex items-center justify-between bg-white/[0.02]">
-          <div className="flex items-center gap-2">
-            <Satellite className="w-4 h-4 text-[#00E5FF] animate-pulse" />
-            <div>
-              <h2 className="text-xs font-bold text-white tracking-wider uppercase">SATELLITE INTELLIGENCE ENGINE</h2>
-              <p className="text-[9px] text-[#00E5FF]/80 tracking-widest uppercase">Sentinel-1/2 & Historical Comparison</p>
+        <div className="p-3 border-b border-white/10 space-y-2 bg-white/[0.02]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Satellite className="w-4 h-4 text-[#00E5FF] animate-pulse shrink-0" />
+              <div className="min-w-0">
+                <h2 className="text-xs font-bold text-white tracking-wider uppercase truncate">SATELLITE INTELLIGENCE ENGINE</h2>
+                <p className="text-[9px] text-[#00E5FF]/80 tracking-widest uppercase truncate">Sentinel-1/2 & Historical Comparison</p>
+              </div>
             </div>
+            <button
+              onClick={onClose}
+              className="w-6 h-6 rounded shrink-0 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowLandWatch(true)}
+              title="Open ORBINEX LandWatch Customer Property Monitoring & Resolution Gate"
+              className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-[8.5px] font-mono font-bold flex items-center gap-1 transition-all cursor-pointer"
+            >
+              <Layers className="w-3 h-3 text-amber-300" />
+              <span>LANDWATCH</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowGeePanel(true)}
+              title="Open Google Earth Engine (NDVI/NDWI) & Cesium 3D Viewer"
+              className="px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-[8.5px] font-mono font-bold flex items-center gap-1 transition-all cursor-pointer"
+            >
+              <Globe className="w-3 h-3 text-cyan-300" />
+              <span>GEE 3D</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowOpsCenter(true)}
+              title="Open Operations, Alerts, Analytics & Governance Center"
+              className="px-2 py-0.5 rounded bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[8.5px] font-mono font-bold flex items-center gap-1 transition-all cursor-pointer"
+            >
+              <Activity className="w-3 h-3 text-emerald-300" />
+              <span>OPS</span>
+            </button>
             {onOpenDatasets && (
               <button
                 type="button"
                 onClick={onOpenDatasets}
                 title="Open 35+ Master Dataset Catalogue & AOI Acquisition"
-                className="px-2 py-1 rounded bg-[#00E5FF]/10 hover:bg-[#00E5FF]/20 border border-[#00E5FF]/40 text-[#00E5FF] text-[8.5px] font-mono font-bold flex items-center gap-1 transition-all cursor-pointer"
+                className="px-2 py-0.5 rounded bg-[#00E5FF]/10 hover:bg-[#00E5FF]/20 border border-[#00E5FF]/40 text-[#00E5FF] text-[8.5px] font-mono font-bold flex items-center gap-1 transition-all cursor-pointer"
               >
                 <Database className="w-3 h-3 text-[#00E5FF]" />
                 <span>DATASETS</span>
               </button>
             )}
-            <button
-              onClick={onClose}
-              className="w-6 h-6 rounded flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 transition-colors"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
           </div>
         </div>
 
         {/* Content Container */}
         <div className="p-4 overflow-y-auto space-y-4 text-xs scrollbar-thin scrollbar-thumb-white/10">
-          {/* Draw-to-Analyse AOI Section */}
-          <div className="p-2.5 rounded-lg bg-gradient-to-br from-[#00E5FF]/15 via-[#00E5FF]/5 to-black/40 border border-[#00E5FF]/50 space-y-2 shadow-[0_0_20px_rgba(0,229,255,0.12)]">
-            <div className="flex items-center justify-between text-[10px] uppercase tracking-wider font-bold text-white">
-              <span className="flex items-center gap-1.5 text-[#00E5FF]">
-                <Square className="w-3.5 h-3.5 text-[#00E5FF] animate-pulse" />
-                <span className="tracking-widest">DRAW-TO-ANALYSE AOI</span>
-              </span>
-              {drawnAOI ? (
-                <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 text-[8px] font-bold">
-                  AOI ACTIVE
-                </span>
-              ) : (
-                <span className="text-[8px] text-[#00E5FF]/80 font-mono">GLOBAL MAP</span>
-              )}
-            </div>
-
-            <p className="text-[9px] text-slate-300 leading-tight">
-              Select any unknown region directly on the globe by drawing a rectangle or polygon. ORBINEX automatically identifies the geography and retrieves satellite imagery.
-            </p>
-
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => onTogglePickPoint?.(!isPickingPoint)}
-                className={`py-1.5 px-1.5 rounded border text-[9.5px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition-all ${
-                  isPickingPoint
-                    ? 'bg-amber-500/25 border-amber-400 text-amber-300 animate-pulse shadow-[0_0_15px_rgba(245,158,11,0.3)]'
-                    : 'bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 border-[#00E5FF] text-white shadow-[0_0_12px_rgba(0,229,255,0.2)]'
-                }`}
-              >
-                <Crosshair className="w-3 h-3 text-[#00E5FF]" />
-                <span>{isPickingPoint ? 'Click Globe...' : 'Pick Point'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onStartDrawAOI?.('rectangle')}
-                className="py-1.5 px-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/20 text-slate-300 hover:text-white text-[9.5px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition-all"
-              >
-                <Square className="w-3 h-3 text-[#00E5FF]" />
-                <span>Rectangle</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onStartDrawAOI?.('polygon')}
-                className="py-1.5 px-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/20 text-slate-300 hover:text-white text-[9.5px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition-all"
-              >
-                <Pentagon className="w-3 h-3 text-[#00E5FF]/80" />
-                <span>Polygon</span>
-              </button>
-            </div>
-
-            {isPickingPoint && (
-              <div className="p-2 rounded bg-amber-500/10 border border-amber-500/40 text-amber-300 text-[9px] flex items-center gap-2 animate-pulse">
-                <Crosshair className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span>POINT PICKER ARMED: Click anywhere on Earth or space to set observation target</span>
-              </div>
-            )}
-
-            {drawnAOI && (
-              <div className="p-2 rounded bg-black/80 border border-emerald-500/40 space-y-1.5 text-[9px]">
-                <div className="flex items-center justify-between text-emerald-400 font-bold">
-                  <span className="flex items-center gap-1">
-                    <Crosshair className="w-2.5 h-2.5 text-emerald-400" />
-                    <span>Drawn Area: {drawnAOI.areaKm2.toFixed(1)} km²</span>
-                  </span>
-                  <button
-                    onClick={() => {
-                      onClearDrawnAOI?.();
-                      handleSelectPreset(STRATEGIC_PRESETS[0]);
-                    }}
-                    className="text-red-400 hover:text-red-300 underline text-[8px]"
-                  >
-                    Clear Selection
-                  </button>
-                </div>
-                <div className="text-white font-bold text-[10px] truncate">
-                  {activeLocation.name}
-                </div>
-                <div className="text-slate-400 font-mono text-[7.5px] truncate">
-                  BBOX: [{drawnAOI.bbox.map((n) => n.toFixed(3)).join(', ')}]
-                </div>
-                <div className="text-cyan-400/90 text-[8px] font-mono">
-                  Center: {activeLocation.lat.toFixed(4)}°, {activeLocation.lng.toFixed(4)}°
-                </div>
-                {drawnAOI.areaKm2 <= 0.1 && (
-                  <div className="p-2 rounded bg-black/90 border border-cyan-500/40 space-y-1.5 font-mono">
-                    <div className="flex items-center justify-between text-[#00E5FF] font-bold text-[8.5px] uppercase tracking-wider">
-                      <span>SMALL-AREA EVALUATOR (2,000 SQ FT BENCHMARK)</span>
-                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[7.5px]">
-                        MICRO PLOT
-                      </span>
-                    </div>
-                    <div className="text-slate-300 text-[8px] leading-tight">
-                      Selected Plot: <b>{Math.round(drawnAOI.areaKm2 * 10763910).toLocaleString()} sq ft</b> ({Math.round(drawnAOI.areaKm2 * 1e6).toLocaleString()} m²)
-                    </div>
-                    <div className="grid grid-cols-3 gap-1 pt-1 text-[7.5px] text-center">
-                      <div className="p-1 rounded bg-white/[0.03] border border-white/10">
-                        <div className="text-slate-400">Sentinel-2 (10m)</div>
-                        <div className="text-rose-400 font-bold">~{Math.max(1, Math.round((drawnAOI.areaKm2 * 1e6) / 100))} px</div>
-                        <div className="text-[6.5px] text-slate-500">Sub-pixel</div>
-                      </div>
-                      <div className="p-1 rounded bg-white/[0.03] border border-white/10">
-                        <div className="text-slate-400">Planet SkySat (50cm)</div>
-                        <div className="text-cyan-400 font-bold">~{Math.round((drawnAOI.areaKm2 * 1e6) / 0.25).toLocaleString()} px</div>
-                        <div className="text-[6.5px] text-slate-400">Visible</div>
-                      </div>
-                      <div className="p-1 rounded bg-white/[0.03] border border-cyan-500/30 bg-cyan-950/20">
-                        <div className="text-[#00E5FF]">Pléiades Neo (30cm)</div>
-                        <div className="text-emerald-400 font-bold">~{Math.round((drawnAOI.areaKm2 * 1e6) / 0.09).toLocaleString()} px</div>
-                        <div className="text-[6.5px] text-emerald-300/80">High Fidelity</div>
-                      </div>
-                    </div>
-                    <p className="text-[7.5px] text-amber-300/90 leading-tight pt-1">
-                      ⚠️ <b>Honest Sensor Limit:</b> A 2,000 sq ft plot is ~186 m² (~2 pixels on Sentinel-2). 10m open imagery cannot verify internal structural changes. Use <b>30cm Pléiades Neo</b> or <b>50cm SkySat</b> for structure and boundary-level analysis.
-                    </p>
-                  </div>
-                )}
-                <button
-                  onClick={fetchComparison}
-                  disabled={loading}
-                  className="w-full mt-1 py-1.5 rounded bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-500/60 text-white font-bold text-[9px] uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-[0_0_15px_rgba(16,185,129,0.25)]"
-                >
-                  <RefreshCw className={`w-3 h-3 text-emerald-400 ${loading ? 'animate-spin' : ''}`} />
-                  <span>Confirm AOI & Retrieve Satellite Imagery</span>
-                </button>
-              </div>
-            )}
-          </div>
-
           {/* SURROUNDING AREA BUFFER (FOOTPRINT) */}
           <div className="p-3 rounded-lg bg-gradient-to-br from-white/[0.04] to-black/60 border border-[#00E5FF]/30 space-y-2.5 shadow-[0_0_15px_rgba(0,229,255,0.08)]">
             <div className="flex items-center justify-between">
@@ -1113,7 +1171,7 @@ export default function SatelliteComparePanel({
               <span className="px-2 py-0.5 rounded bg-[#00E5FF]/15 border border-[#00E5FF]/40 text-[#00E5FF] text-[9px] font-bold font-mono">
                 {surroundingRadiusKm === 0
                   ? 'No Buffer (Exact Point / AOI)'
-                  : `±${surroundingRadiusKm.toFixed(1)} km (${(4 * surroundingRadiusKm * surroundingRadiusKm).toFixed(1)} km²)`}
+                  : `±${surroundingRadiusKm.toFixed(1)} km (${geodesicAoiAreaKm2.toLocaleString(undefined, { maximumFractionDigits: 1 })} km²)`}
               </span>
             </div>
 
@@ -1243,24 +1301,24 @@ export default function SatelliteComparePanel({
               </div>
             </div>
 
-            {/* Calculated Metrics Badges */}
+            {/* Calculated Metrics Badges (WGS-84 Geodesic) */}
             <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded bg-black/50 border border-white/5 text-center font-mono">
               <div>
-                <div className="text-[7.5px] text-slate-400 uppercase">Footprint Area</div>
+                <div className="text-[7.5px] text-slate-400 uppercase">Geodesic Area</div>
                 <div className="text-[10px] text-white font-bold">
-                  {surroundingRadiusKm === 0 ? 'Point / Exact' : `${(4 * surroundingRadiusKm * surroundingRadiusKm).toFixed(1)} km²`}
+                  {surroundingRadiusKm === 0 && !drawnAOI ? 'Point / Exact' : `${geodesicAoiAreaKm2.toLocaleString(undefined, { maximumFractionDigits: 1 })} km²`}
                 </div>
               </div>
               <div>
                 <div className="text-[7.5px] text-slate-400 uppercase">Hectares</div>
                 <div className="text-[10px] text-[#00E5FF] font-bold">
-                  {surroundingRadiusKm === 0 ? 'Point' : `${(4 * surroundingRadiusKm * surroundingRadiusKm * 100).toLocaleString(undefined, { maximumFractionDigits: 0 })} ha`}
+                  {surroundingRadiusKm === 0 && !drawnAOI ? 'Point' : `${(geodesicAoiAreaKm2 * 100).toLocaleString(undefined, { maximumFractionDigits: 0 })} ha`}
                 </div>
               </div>
               <div>
                 <div className="text-[7.5px] text-slate-400 uppercase">Acres</div>
                 <div className="text-[10px] text-emerald-400 font-bold">
-                  {surroundingRadiusKm === 0 ? 'Point' : `${(4 * surroundingRadiusKm * surroundingRadiusKm * 247.105).toLocaleString(undefined, { maximumFractionDigits: 0 })} ac`}
+                  {surroundingRadiusKm === 0 && !drawnAOI ? 'Point' : `${(geodesicAoiAreaKm2 * 247.105).toLocaleString(undefined, { maximumFractionDigits: 0 })} ac`}
                 </div>
               </div>
             </div>
@@ -1595,7 +1653,7 @@ export default function SatelliteComparePanel({
           <div className="grid grid-cols-2 gap-2">
             <div className="p-2 rounded bg-black/40 border border-white/10 space-y-1">
               <label className="text-[9px] text-cyan-400 uppercase tracking-wider font-bold block">
-                Target Date (Historical)
+                Historical Date
               </label>
               <input
                 type="date"
@@ -1606,13 +1664,48 @@ export default function SatelliteComparePanel({
             </div>
             <div className="p-2 rounded bg-black/40 border border-white/10 space-y-1">
               <label className="text-[9px] text-[#00E5FF] uppercase tracking-wider font-bold block">
-                Target Date (Current)
+                Comparison Date
               </label>
               <input
                 type="date"
                 value={afterDate}
                 onChange={(e) => setAfterDate(e.target.value)}
                 className="w-full bg-black/60 border border-white/20 rounded px-2 py-1 text-white text-[11px] focus:outline-none focus:border-[#00E5FF]"
+              />
+            </div>
+          </div>
+
+          {/* Temporal Search Window, Cloud & Coverage Filters */}
+          <div className="grid grid-cols-2 gap-2 p-2 rounded bg-black/40 border border-white/10 text-[8.5px]">
+            <div className="space-y-1">
+              <label className="text-[8px] text-slate-400 uppercase tracking-wider font-bold block">
+                Temporal Search Window
+              </label>
+              <select
+                value={windowDays}
+                onChange={(e) => setWindowDays(parseInt(e.target.value, 10))}
+                className="w-full bg-black/70 border border-white/20 rounded px-2 py-1 text-white text-[9.5px] focus:outline-none focus:border-[#00E5FF]"
+              >
+                <option value={0}>Exact Target Date (0d)</option>
+                <option value={7}>±7 Days Window</option>
+                <option value={15}>±15 Days Window</option>
+                <option value={30}>±30 Days Window (Std)</option>
+                <option value={60}>±60 Days Window (Wide)</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[8px] text-slate-400 uppercase font-bold">
+                <span>Max Cloud Cover</span>
+                <span className="text-[#00E5FF] font-mono">{maxCloudCover}%</span>
+              </div>
+              <input
+                type="range"
+                min="5"
+                max="80"
+                step="5"
+                value={maxCloudCover}
+                onChange={(e) => setMaxCloudCover(parseInt(e.target.value, 10))}
+                className="w-full accent-[#00E5FF] h-1.5 bg-white/10 rounded appearance-none cursor-pointer mt-1.5"
               />
             </div>
           </div>
@@ -1681,7 +1774,7 @@ export default function SatelliteComparePanel({
 
           {/* Action Button */}
           <button
-            onClick={fetchComparison}
+            onClick={() => fetchComparison()}
             disabled={loading}
             className="w-full py-2.5 px-4 bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 border border-[#00E5FF]/40 rounded-lg text-white font-semibold text-xs tracking-wider uppercase transition-all flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(0,229,255,0.15)] disabled:opacity-50"
           >
@@ -1789,20 +1882,28 @@ export default function SatelliteComparePanel({
                       )}
                     </div>
                     <div className="flex items-center gap-1 pt-1 border-t border-white/5">
-                      <button
-                        type="button"
-                        onClick={() => handleApplyCommercialScene(obs, 'before')}
-                        className="flex-1 py-0.5 px-1 bg-white/5 hover:bg-white/10 border border-white/10 rounded text-slate-200 text-[7px] font-bold uppercase tracking-wider"
-                      >
-                        Set as BEFORE
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleApplyCommercialScene(obs, 'after')}
-                        className="flex-1 py-0.5 px-1 bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 border border-[#00E5FF]/40 rounded text-[#00E5FF] text-[7px] font-bold uppercase tracking-wider"
-                      >
-                        Set as AFTER
-                      </button>
+                      {obs.isRasterAvailable && obs.thumbnailUrl ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleApplyCommercialScene(obs, 'before')}
+                            className="flex-1 py-0.5 px-1 bg-white/5 hover:bg-white/10 border border-white/10 rounded text-slate-200 text-[7px] font-bold uppercase tracking-wider"
+                          >
+                            Set as BEFORE
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleApplyCommercialScene(obs, 'after')}
+                            className="flex-1 py-0.5 px-1 bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 border border-[#00E5FF]/40 rounded text-[#00E5FF] text-[7px] font-bold uppercase tracking-wider"
+                          >
+                            Set as AFTER
+                          </button>
+                        </>
+                      ) : (
+                        <span className="flex-1 py-0.5 px-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[6.5px] font-mono">
+                          {obs.providerStatusReason || 'Credentials required for archive imagery'}
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -1830,9 +1931,26 @@ export default function SatelliteComparePanel({
           {/* Comparison Preview Cards */}
           {comparison && (
             <div className="pt-2 border-t border-white/10 space-y-3">
-              <div className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-                Captured Satellite Observations
+              <div className="flex items-center justify-between text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
+                <span>Captured Satellite Observations</span>
+                {comparison.aoiAreaKm2 != null && (
+                  <span className="text-[8px] font-mono text-cyan-400">
+                    {comparison.aoiAreaKm2.toLocaleString()} km² WGS84 ({comparison.spatialAlignmentStatus || 'CHECKED'})
+                  </span>
+                )}
               </div>
+
+              {comparison.aoiSubdivision?.isSubdivided && (
+                <div className="p-2 rounded bg-cyan-950/30 border border-cyan-500/30 text-[7.5px] font-mono text-slate-300 space-y-1">
+                  <div className="flex items-center justify-between text-cyan-300 font-bold">
+                    <span>LARGE AOI TILE SUBDIVISION ({comparison.aoiSubdivision.totalTiles} TILES)</span>
+                    <span>JOINT COVERAGE: {comparison.aoiSubdivision.jointCoveragePct}%</span>
+                  </div>
+                  {comparison.aoiSubdivision.incompleteCoverageNotice && (
+                    <div className="text-amber-300/90 leading-tight">{comparison.aoiSubdivision.incompleteCoverageNotice}</div>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2.5">
                 {/* Before Card */}
@@ -1881,7 +1999,8 @@ export default function SatelliteComparePanel({
                   <div className="aspect-video bg-black/60 rounded border border-white/10 overflow-hidden relative">
                     {comparison.before.hasValidObservation !== false && comparison.before.matchedScene?.thumbnailUrl ? (
                       <img
-                        src={getSceneImageUrl(comparison.before.matchedScene, true)}
+                        key={`before-card-${comparison.before.matchedScene.id}-${getSceneImageUrl(comparison.before.matchedScene, true, viewerAoiBbox)}`}
+                        src={getSceneImageUrl(comparison.before.matchedScene, true, viewerAoiBbox)}
                         alt="Before Satellite Scene"
                         className="w-full h-full object-cover"
                         onError={(e) => {
@@ -1905,10 +2024,29 @@ export default function SatelliteComparePanel({
                         }}
                       />
                     ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center bg-black/90 text-slate-400">
-                        <AlertCircle className="w-4 h-4 text-amber-400 mb-1" />
-                        <span className="text-[9.5px] font-semibold text-slate-200">No suitable satellite observation found for this date and AOI.</span>
-                        <span className="text-[7.5px] text-slate-500 mt-0.5">Target: {beforeDate}</span>
+                      <div className="w-full h-full flex flex-col items-center justify-center p-2.5 text-center bg-black/90 text-slate-400 gap-1">
+                        <AlertCircle className="w-4 h-4 text-amber-400" />
+                        <span className="text-[9px] font-bold text-slate-200 uppercase">NO SUITABLE OBSERVATION FOUND</span>
+                        <span className="text-[7px] text-amber-300 font-mono">{comparison.before.unavailabilityCode || 'NO_OBSERVATION_FOUND'}</span>
+                        <span className="text-[7px] text-slate-400 leading-tight line-clamp-3">
+                          {comparison.before.unavailabilityReason || 'No suitable satellite observation found for this date and AOI.'}
+                        </span>
+                        <div className="flex gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => fetchComparison()}
+                            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[7px] text-white font-bold uppercase"
+                          >
+                            Retry
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setWindowDays(60); fetchComparison(60); }}
+                            className="px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-[7px] text-cyan-200 font-bold uppercase"
+                          >
+                            Try ±60d
+                          </button>
+                        </div>
                       </div>
                     )}
                     {projectedSceneId === comparison.before.matchedScene?.id && (
@@ -1994,7 +2132,8 @@ export default function SatelliteComparePanel({
                   <div className="aspect-video bg-black/60 rounded border border-white/10 overflow-hidden relative">
                     {comparison.after.hasValidObservation !== false && comparison.after.matchedScene?.thumbnailUrl ? (
                       <img
-                        src={getSceneImageUrl(comparison.after.matchedScene, true)}
+                        key={`after-card-${comparison.after.matchedScene.id}-${getSceneImageUrl(comparison.after.matchedScene, true, viewerAoiBbox)}`}
+                        src={getSceneImageUrl(comparison.after.matchedScene, true, viewerAoiBbox)}
                         alt="After Satellite Scene"
                         className="w-full h-full object-cover"
                         onError={(e) => {
@@ -2018,10 +2157,29 @@ export default function SatelliteComparePanel({
                         }}
                       />
                     ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center bg-black/90 text-slate-400">
-                        <AlertCircle className="w-4 h-4 text-amber-400 mb-1" />
-                        <span className="text-[9.5px] font-semibold text-slate-200">No suitable satellite observation found for this date and AOI.</span>
-                        <span className="text-[7.5px] text-slate-500 mt-0.5">Target: {afterDate}</span>
+                      <div className="w-full h-full flex flex-col items-center justify-center p-2.5 text-center bg-black/90 text-slate-400 gap-1">
+                        <AlertCircle className="w-4 h-4 text-amber-400" />
+                        <span className="text-[9px] font-bold text-slate-200 uppercase">NO SUITABLE OBSERVATION FOUND</span>
+                        <span className="text-[7px] text-amber-300 font-mono">{comparison.after.unavailabilityCode || 'NO_OBSERVATION_FOUND'}</span>
+                        <span className="text-[7px] text-slate-400 leading-tight line-clamp-3">
+                          {comparison.after.unavailabilityReason || 'No suitable satellite observation found for this date and AOI.'}
+                        </span>
+                        <div className="flex gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => fetchComparison()}
+                            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[7px] text-white font-bold uppercase"
+                          >
+                            Retry
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setWindowDays(60); fetchComparison(60); }}
+                            className="px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-[7px] text-cyan-200 font-bold uppercase"
+                          >
+                            Try ±60d
+                          </button>
+                        </div>
                       </div>
                     )}
                     {projectedSceneId === comparison.after.matchedScene?.id && (
@@ -2155,8 +2313,8 @@ export default function SatelliteComparePanel({
                   <ProfessionalComparisonViewer
                     beforeScene={comparison.before.matchedScene}
                     afterScene={comparison.after.matchedScene}
-                    beforeImageUrl={getSceneImageUrl(comparison.before.matchedScene, true)}
-                    afterImageUrl={getSceneImageUrl(comparison.after.matchedScene, true)}
+                    beforeImageUrl={getSceneImageUrl(comparison.before.matchedScene, true, viewerAoiBbox)}
+                    afterImageUrl={getSceneImageUrl(comparison.after.matchedScene, true, viewerAoiBbox)}
                     aoiName={drawnAOI?.name || activeLocation.name}
                     aoiBbox={drawnAOI?.bbox || currentBbox}
                     platform={platform}
@@ -2270,13 +2428,31 @@ export default function SatelliteComparePanel({
                   <div className="flex items-center justify-between text-[10px] text-slate-300 uppercase font-bold tracking-wider">
                     <span className="flex items-center gap-1.5 text-emerald-400">
                       <BarChart3 className="w-3 h-3" />
-                      <span>CHANGE DETECTION & SPECTRAL DELTAS</span>
+                      <span>CHANGE DETECTION &amp; SPECTRAL DELTAS</span>
                     </span>
-                    {analysisReport && (
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[8px] font-mono">
-                        CONFIDENCE {analysisReport.confidence_pct}%
+                    <div className="flex items-center gap-1">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[7.5px] font-mono font-bold border ${
+                          platform.toLowerCase().includes('sentinel-1')
+                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                            : analysisReport?.methodology?.nir_swir_bands_used
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                              : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                        }`}
+                        title="Modality & calibration provenance gate"
+                      >
+                        {platform.toLowerCase().includes('sentinel-1')
+                          ? 'UNVERIFIED · SAR GRD'
+                          : analysisReport?.methodology?.nir_swir_bands_used
+                            ? 'VERIFIED · S2 L2A'
+                            : 'EXPERIMENTAL · RGB PROXY'}
                       </span>
-                    )}
+                      {analysisReport && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[8px] font-mono">
+                          SCORE {analysisReport.confidence_pct}%
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {alignmentResult?.quality_status === 'FAILED' && (
@@ -2326,6 +2502,12 @@ export default function SatelliteComparePanel({
                         <div className="flex items-center justify-between text-[8.5px]">
                           <span className="text-slate-400">Total Detected Change:</span>
                           <span className="text-amber-400 font-bold">{analysisReport.total_change_pct}% ({analysisReport.changed_area_km2} km²)</span>
+                        </div>
+                        <div className="flex items-center justify-between text-[7.5px] pt-0.5 border-t border-white/5">
+                          <span className="text-slate-500">Modality Pipeline:</span>
+                          <span className="text-cyan-300 font-mono truncate max-w-[190px]" title={analysisReport.methodology?.mode || 'Visible RGB Multi-Temporal Proxy'}>
+                            {analysisReport.methodology?.mode || (platform.toLowerCase().includes('sentinel-1') ? 'SAR Intensity (Optical VGRR Disabled)' : 'Visible RGB Proxy (VGRR/VGBR)')}
+                          </span>
                         </div>
                       </div>
 
@@ -2613,21 +2795,36 @@ export default function SatelliteComparePanel({
                 </div>
               )}
 
-              {/* Intelligence Dossier PDF Generator Card */}
+              {/* Evidence-Gated Intelligence Dossier PDF Generator Card */}
               <div className="p-3 rounded-lg bg-gradient-to-br from-cyan-950/30 via-slate-900/60 to-slate-950 border border-cyan-500/30 shadow-lg shadow-cyan-950/20 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-cyan-400 text-[10px] font-bold tracking-wider">
                     <FileText className="w-3.5 h-3.5 text-cyan-400" />
                     <span>INTELLIGENCE DOSSIER (PDF)</span>
                   </div>
-                  <span className="text-[7.5px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 font-mono">
-                    8 PAGES • L2A
+                  <span className={`text-[7.5px] uppercase tracking-wider px-1.5 py-0.5 rounded border font-mono ${
+                    reportReadiness === 'READY'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                  }`}>
+                    {reportReadiness === 'READY' ? 'READY • FULL DOSSIER' : reportReadiness === 'SINGLE' ? 'SINGLE EPOCH ONLY' : 'NO IMAGERY • LOCKED'}
                   </span>
                 </div>
 
-                <p className="text-[8px] text-slate-400 leading-relaxed">
-                  Generate an authoritative, publication-ready intelligence report featuring dual-temporal satellite imagery, radiometric change heatmaps, pixel variance analytics, and verified data provenance.
-                </p>
+                <div className="grid grid-cols-2 gap-1 text-[7.5px] font-mono">
+                  <div className={`px-1.5 py-1 rounded border ${hasValidBeforeObs ? 'border-emerald-500/30 bg-emerald-950/20 text-emerald-300' : 'border-amber-500/30 bg-amber-950/20 text-amber-300'}`}>
+                    Historical: {hasValidBeforeObs ? 'VERIFIED' : 'UNAVAILABLE'}
+                  </div>
+                  <div className={`px-1.5 py-1 rounded border ${hasValidAfterObs ? 'border-emerald-500/30 bg-emerald-950/20 text-emerald-300' : 'border-amber-500/30 bg-amber-950/20 text-amber-300'}`}>
+                    Comparison: {hasValidAfterObs ? 'VERIFIED' : 'UNAVAILABLE'}
+                  </div>
+                </div>
+
+                {reportReadiness !== 'READY' && (
+                  <div className="p-2 rounded bg-amber-950/30 border border-amber-500/30 text-[7.5px] text-amber-200 leading-relaxed">
+                    <b>REPORT_EVIDENCE_INCOMPLETE:</b> Full change-detection intelligence dossier is disabled until both Historical and Comparison satellite observations are validated.
+                  </div>
+                )}
 
                 {reportError && (
                   <div className="p-2 rounded bg-red-950/40 border border-red-500/30 flex items-start gap-1.5 text-red-300 text-[8px]">
@@ -2646,12 +2843,14 @@ export default function SatelliteComparePanel({
                 )}
 
                 <button
-                  onClick={handleGeneratePdfReport}
-                  disabled={generatingReport}
+                  onClick={() => handleGeneratePdfReport('FULL_INTELLIGENCE_DOSSIER')}
+                  disabled={generatingReport || reportReadiness !== 'READY'}
                   className={`w-full py-2.5 px-3 rounded-lg font-bold text-[9px] uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-md ${
-                    generatingReport
-                      ? 'bg-cyan-950/50 text-cyan-300 border border-cyan-500/40 cursor-wait'
-                      : 'bg-gradient-to-r from-cyan-600 hover:from-cyan-500 to-blue-600 hover:to-blue-500 text-white shadow-cyan-500/25 border border-cyan-400/40 hover:border-cyan-300 active:scale-[0.99]'
+                    reportReadiness !== 'READY'
+                      ? 'bg-slate-800/60 text-slate-500 border border-white/10 cursor-not-allowed'
+                      : generatingReport
+                        ? 'bg-cyan-950/50 text-cyan-300 border border-cyan-500/40 cursor-wait'
+                        : 'bg-gradient-to-r from-cyan-600 hover:from-cyan-500 to-blue-600 hover:to-blue-500 text-white shadow-cyan-500/25 border border-cyan-400/40 hover:border-cyan-300 active:scale-[0.99]'
                   }`}
                 >
                   {generatingReport ? (
@@ -2667,15 +2866,94 @@ export default function SatelliteComparePanel({
                   )}
                 </button>
 
+                {reportReadiness !== 'READY' && (
+                  <button
+                    onClick={() => handleGeneratePdfReport(reportReadiness === 'SINGLE' ? 'SINGLE_OBSERVATION_REPORT' : 'AVAILABILITY_REPORT')}
+                    disabled={generatingReport}
+                    className="w-full py-1.5 px-3 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 font-bold text-[8.5px] uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all"
+                  >
+                    <FileText className="w-3 h-3" />
+                    <span>
+                      {reportReadiness === 'SINGLE'
+                        ? 'GENERATE SINGLE-OBSERVATION REPORT (PDF)'
+                        : 'GENERATE OBSERVATION AVAILABILITY REPORT (PDF)'}
+                    </span>
+                  </button>
+                )}
+
                 <div className="flex items-center justify-between text-[7px] text-slate-500 pt-0.5">
                   <span>Contains Modified Copernicus Sentinel Data</span>
-                  <span>Two-Pass 'Page X of Y' • Vector Charts</span>
+                  <span>Dynamic Pages • Verified Evidence</span>
                 </div>
               </div>
             </div>
           )}
         </div>
       </motion.div>
-    </AnimatePresence>
+      </AnimatePresence>
+      <OperationsCenterModal
+        isOpen={showOpsCenter}
+        onClose={() => setShowOpsCenter(false)}
+        aoiName={drawnAOI?.name || activeLocation.name}
+        aoiBbox={drawnAOI?.bbox || currentBbox}
+        analysisReport={analysisReport}
+        specialistAiResult={specialistAiResult}
+        alignmentResult={alignmentResult}
+      />
+      <LandWatchModal
+        isOpen={showLandWatch}
+        onClose={() => setShowLandWatch(false)}
+        activeBbox={drawnAOI?.bbox || currentBbox}
+        activeCenter={{ lat: activeLocation.lat, lng: activeLocation.lng }}
+        drawnCoords={drawnAOI?.coords || null}
+        drawnName={drawnAOI?.name}
+        onLocate={(lat, lng, zoom) => onLocate?.(lat, lng, zoom)}
+        onStartDrawPolygon={() => onStartDrawAOI?.('polygon')}
+      />
+      <GeeIntelligencePanel
+        isOpen={showGeePanel}
+        onClose={() => setShowGeePanel(false)}
+        activeAoiName={drawnAOI?.name || activeLocation.name}
+        activeBbox={drawnAOI?.bbox || currentBbox}
+        activeCenter={{ lat: activeLocation.lat, lng: activeLocation.lng }}
+        onApplySharedAoi={(shared) => {
+          const [minLng, minLat, maxLng, maxLat] = shared.bbox;
+          const centerLat = (minLat + maxLat) / 2;
+          const centerLng = (minLng + maxLng) / 2;
+          const coords = [
+            [minLng, minLat],
+            [maxLng, minLat],
+            [maxLng, maxLat],
+            [minLng, maxLat],
+            [minLng, minLat],
+          ];
+          setActiveLocation({
+            name: shared.name,
+            focus: 'Shared GEE / 3D AOI',
+            lat: centerLat,
+            lng: centerLng,
+            defaultZoom: 12,
+          });
+          onUpdateAOI?.({
+            id: `aoi-shared-${Date.now()}`,
+            name: shared.name,
+            kind: 'rectangle',
+            coords,
+            bbox: shared.bbox,
+            center: [centerLat, centerLng],
+            areaKm2: shared.areaKm2,
+          });
+          onLocate?.(centerLat, centerLng, 12);
+        }}
+        onProject2DLayer={(tileUrl, opacity) => {
+          onProjectImagery?.({
+            beforeScene: null,
+            afterScene: null,
+            tileUrl,
+            opacity,
+          });
+        }}
+      />
+    </>
   );
 }

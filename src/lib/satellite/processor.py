@@ -13,7 +13,86 @@ import json
 import argparse
 import urllib.request
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
+
+def open_cog_window_pil(input_url_or_path, aoi_bbox, target_size=1024):
+    """
+    Streams only the intersecting native-resolution AOI window from a Cloud-Optimized GeoTIFF
+    via HTTP range requests (rasterio + GDAL vsicurl), avoiding downloading multi-hundred-MB full scenes.
+    Returns `(PIL.Image, orig_size_tuple, actual_res_m_tuple)` or `None` if unavailable/non-COG.
+    """
+    try:
+        import rasterio
+        from rasterio.enums import Resampling
+        from rasterio.warp import transform_bounds
+        from rasterio.windows import from_bounds
+    except ImportError:
+        return None
+
+    env_opts = {
+        "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+        "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif,.tiff,.TIF,.TIFF",
+        "GDAL_HTTP_MAX_RETRY": "2",
+        "GDAL_HTTP_RETRY_DELAY": "1",
+    }
+    a_min_lng, a_min_lat, a_max_lng, a_max_lat = aoi_bbox
+    aspect = (a_max_lng - a_min_lng) / max(1e-6, (a_max_lat - a_min_lat))
+    out_w = max(512, min(1280, int(target_size)))
+    out_h = max(256, min(1280, int(round(out_w / max(0.25, aspect)))))
+
+    with rasterio.Env(**env_opts):
+        with rasterio.open(input_url_or_path) as src:
+            ub = transform_bounds("EPSG:4326", src.crs, a_min_lng, a_min_lat, a_max_lng, a_max_lat, densify_pts=21)
+            win = from_bounds(*ub, transform=src.transform)
+            win_w = max(1, int(round(win.width)))
+            win_h = max(1, int(round(win.height)))
+            # Stream native pixels cleanly when window <= out_w; downsample with Lanczos when larger
+            read_w = min(out_w, max(64, win_w))
+            read_h = min(out_h, max(64, win_h))
+            resample_mode = Resampling.lanczos if (read_w < win_w or read_h < win_h) else Resampling.nearest
+
+            band_indices = [1, 2, 3] if src.count >= 3 else [1]
+            arr = src.read(
+                band_indices,
+                window=win,
+                out_shape=(len(band_indices), read_h, read_w),
+                resampling=resample_mode,
+                boundless=True,
+                fill_value=0,
+            )
+            if arr.shape[0] == 1:
+                band = arr[0]
+                if band.dtype != np.uint8:
+                    valid = band[np.isfinite(band) & (band > 0)]
+                    lo = float(np.percentile(valid, 0.8)) if valid.size > 10 else 0.0
+                    hi = float(np.percentile(valid, 99.5)) if valid.size > 10 else 1.0
+                    hi = hi if hi > lo else lo + 1.0
+                    norm = np.clip((band.astype(np.float32) - lo) / (hi - lo), 0.0, 1.0)
+                    band = np.clip((norm ** (1.0 / 1.15)) * 255.0, 0, 255).astype(np.uint8)
+                rgb = np.stack([band, band, band], axis=-1)
+            else:
+                if arr.dtype != np.uint8:
+                    # Joint highlight-preserving stretch across RGB prevents channel color shift & white clipping
+                    f_arr = arr[:3].astype(np.float32)
+                    lum = 0.2126 * f_arr[0] + 0.7152 * f_arr[1] + 0.0722 * f_arr[2]
+                    v = lum[np.isfinite(lum) & (lum > 0)]
+                    lo = float(np.percentile(v, 0.5)) if v.size > 10 else 0.0
+                    hi = float(np.percentile(v, 99.6)) if v.size > 10 else 1.0
+                    hi = hi if hi > lo else lo + 1.0
+                    scaled = np.clip((f_arr - lo) / (hi - lo), 0.0, 1.0)
+                    scaled = np.clip((scaled ** (1.0 / 1.15)) * 255.0, 0, 255).astype(np.uint8)
+                    rgb = np.transpose(scaled, (1, 2, 0))
+                else:
+                    rgb = np.transpose(arr, (1, 2, 0))
+
+            pil_img = Image.fromarray(rgb, mode="RGB")
+            # Smoothly upscale sub-1024 AOI windows via high-order Lanczos + crisp detail micro-contrast
+            if pil_img.width < out_w or pil_img.height < out_h:
+                pil_img = pil_img.resize((out_w, out_h), Image.Resampling.LANCZOS)
+                pil_img = pil_img.filter(ImageFilter.UnsharpMask(radius=1.05, percent=60, threshold=3))
+
+            return pil_img, (win_w, win_h), (abs(float(src.res[0])), abs(float(src.res[1])))
+
 
 def download_asset(url, dest_path, max_bytes=50_000_000, timeout=30):
     """Downloads an authorized satellite asset with strict size limits."""
@@ -39,36 +118,48 @@ def download_asset(url, dest_path, max_bytes=50_000_000, timeout=30):
                 f.write(chunk)
     return dest_path
 
-def apply_contrast_stretch(arr, p_low=2.0, p_high=98.0):
-    """Applies standard satellite percentile linear stretch to expand dynamic range."""
-    stretched = np.zeros_like(arr, dtype=np.uint8)
-    channels = 1 if arr.ndim == 2 else min(3, arr.shape[2])
-    
-    for c in range(channels):
-        channel_data = arr[:, :] if arr.ndim == 2 else arr[:, :, c]
-        # Ignore complete black pixels (nodata) when computing percentiles
-        valid_pixels = channel_data[channel_data > 0]
-        if len(valid_pixels) < 10:
-            val_min = float(channel_data.min())
-            val_max = float(channel_data.max())
-        else:
-            val_min = float(np.percentile(valid_pixels, p_low))
-            val_max = float(np.percentile(valid_pixels, p_high))
-            
-        if val_max <= val_min:
-            val_max = val_min + 1.0
-            
-        scaled = (channel_data.astype(np.float32) - val_min) / (val_max - val_min) * 255.0
-        clipped = np.clip(scaled, 0, 255).astype(np.uint8)
-        
-        if arr.ndim == 2:
-            stretched = clipped
-        else:
-            stretched[:, :, c] = clipped
+def apply_contrast_stretch(arr, p_low=0.8, p_high=99.4):
+    """Applies luminance-preserving display contrast normalization without blowing out rooftops or tint-shifting RGB."""
+    if arr is None or arr.size == 0:
+        return arr.astype(np.uint8)
+    if arr.ndim == 2:
+        finite = np.where(np.isfinite(arr), arr.astype(np.float32), 0.0)
+        valid = finite[finite > 0]
+        if valid.size < 10:
+            return np.clip(finite, 0, 255).astype(np.uint8)
+        lo = float(np.percentile(valid, p_low))
+        hi = float(np.percentile(valid, p_high))
+        if hi - lo < 2.0:
+            return np.clip(finite, 0, 255).astype(np.uint8)
+        scaled = np.clip((finite - lo) / (hi - lo) * 255.0, 0, 255)
+        return scaled.astype(np.uint8)
 
-    if arr.ndim == 3 and arr.shape[2] == 4:
+    stretched = arr.copy().astype(np.uint8)
+    rgb = np.where(np.isfinite(arr[:, :, :3]), arr[:, :, :3].astype(np.float32), 0.0)
+    lum = 0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2]
+    valid_lum = lum[lum > 3.0]
+    if valid_lum.size < 10:
+        return stretched
+
+    lo = float(np.percentile(valid_lum, p_low))
+    hi = float(np.percentile(valid_lum, p_high))
+    span = hi - lo
+    if span < 2.0:
+        return stretched
+
+    # Preserve highlight detail if the uint8 TCI is already broadly well-exposed (span >= 175)
+    if span >= 175.0:
+        norm = np.clip((rgb - lo) / span, 0.0, 1.0)
+        gentle = (norm ** 0.94) * 255.0
+        blended = 0.55 * gentle + 0.45 * rgb
+        stretched[:, :, :3] = np.clip(blended, 0, 255).astype(np.uint8)
+    else:
+        norm = np.clip((rgb - lo) / span, 0.0, 1.0)
+        stretched[:, :, :3] = np.clip((norm ** 0.95) * 255.0, 0, 255).astype(np.uint8)
+
+    if arr.shape[2] == 4:
         stretched[:, :, 3] = arr[:, :, 3]
-            
+
     return stretched
 
 def crop_to_aoi(img, scene_bbox, aoi_bbox, target_size=640):
@@ -192,118 +283,140 @@ def main():
     
     temp_download = None
     try:
-        # 1. Resolve Input
-        if args.input.startswith("http://") or args.input.startswith("https://"):
-            temp_download = args.output + ".download.tmp"
-            input_path = download_asset(args.input, temp_download)
-        else:
-            input_path = args.input
-            
-        if not os.path.exists(input_path):
-            raise FileNotFoundError(f"Input file not found: {input_path}")
-            
-        # 2. Open with PIL
-        with Image.open(input_path) as src_img:
-            # Convert to RGB (or L for single band SAR)
-            if src_img.mode in ('RGBA', 'LA'):
-                img = src_img.convert('RGB')
-            elif src_img.mode != 'RGB':
-                img = src_img.convert('RGB')
-            else:
-                img = src_img.copy()
-                
-            orig_w, orig_h = img.size
-            
-            # 3. Spatial Crop if BBoxes provided
-            cropped = False
-            if args.scene_bbox and args.aoi_bbox:
-                try:
-                    s_bbox = [float(x.strip()) for x in args.scene_bbox.split(',')]
-                    a_bbox = [float(x.strip()) for x in args.aoi_bbox.split(',')]
-                    if len(s_bbox) == 4 and len(a_bbox) == 4:
-                        img = crop_to_aoi(img, s_bbox, a_bbox, target_size=args.width)
+        # 1. Fast Native-Resolution COG Window Streaming for GeoTIFF URLs/paths when AOI bbox is supplied
+        img = None
+        orig_w, orig_h = 0, 0
+        cropped = False
+        cog_streamed = False
+        if args.input.lower().split('?')[0].endswith(('.tif', '.tiff')) and args.aoi_bbox:
+            try:
+                a_bbox = [float(x.strip()) for x in args.aoi_bbox.split(',')]
+                if len(a_bbox) == 4:
+                    cog_res = open_cog_window_pil(args.input, a_bbox, target_size=args.width)
+                    if cog_res is not None:
+                        img, (orig_w, orig_h), _ = cog_res
                         cropped = True
-                except Exception as e:
-                    sys.stderr.write(f"Warning: AOI crop skipped ({e})\n")
-                    
-            # 4. Resample to target dimension preserving aspect ratio (if not already cropped)
-            if not cropped:
-                cur_w, cur_h = img.size
-                if max(cur_w, cur_h) > args.width:
-                    scale = args.width / float(max(cur_w, cur_h))
-                    new_w = max(32, int(cur_w * scale))
-                    new_h = max(32, int(cur_h * scale))
-                    img = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-                
-            # 5. Percentile Contrast Stretch & Nodata Transparency Masking
-            img_arr = np.array(img)
-            stretch_applied = False
-            
-            # Compute nodata mask (near-black swath margin: R<=3 & G<=3 & B<=3 or alpha==0)
-            # and check for large solid-white unobserved padding (R>=252 & G>=252 & B>=252)
-            if img_arr.ndim == 3 and img_arr.shape[2] >= 3:
-                r_c = img_arr[:, :, 0]
-                g_c = img_arr[:, :, 1]
-                b_c = img_arr[:, :, 2]
-                black_nodata = (r_c <= 3) & (g_c <= 3) & (b_c <= 3)
-                white_nodata = (r_c >= 252) & (g_c >= 252) & (b_c >= 252)
-                alpha_nodata = (img_arr[:, :, 3] == 0) if img_arr.shape[2] == 4 else np.zeros_like(black_nodata)
-                
-                # Treat white as nodata only if it forms large border regions (>25% of image)
-                white_ratio = float(np.mean(white_nodata))
-                if white_ratio > 0.25:
-                    nodata_mask = black_nodata | alpha_nodata | white_nodata
+                        cog_streamed = True
+            except Exception as cog_exc:
+                sys.stderr.write(f"Warning: COG window stream failed ({cog_exc}); falling back to standard image loader\n")
+
+        if img is None:
+            # 2. Standard Asset Download / PIL Open
+            if args.input.startswith("http://") or args.input.startswith("https://"):
+                temp_download = args.output + ".download.tmp"
+                input_path = download_asset(args.input, temp_download)
+            else:
+                input_path = args.input
+
+            if not os.path.exists(input_path):
+                raise FileNotFoundError(f"Input file not found: {input_path}")
+
+            with Image.open(input_path) as src_img:
+                if src_img.mode in ('RGBA', 'LA'):
+                    img = src_img.convert('RGB')
+                elif src_img.mode != 'RGB':
+                    img = src_img.convert('RGB')
                 else:
-                    nodata_mask = black_nodata | alpha_nodata
-                    
-                valid_pixel_pct = round(float(np.mean(~nodata_mask)) * 100.0, 2)
-            else:
-                nodata_mask = np.zeros(img_arr.shape[:2], dtype=bool)
-                valid_pixel_pct = 100.0
+                    img = src_img.copy()
 
-            if args.stretch:
-                img_arr = apply_contrast_stretch(img_arr, 2.0, 98.0)
-                stretch_applied = True
-                
-            # 6. Save Output PNG with Alpha transparency for nodata swath edges
-            if img_arr.ndim == 3 and img_arr.shape[2] >= 3:
-                h_out, w_out = img_arr.shape[:2]
-                rgba_out = np.zeros((h_out, w_out, 4), dtype=np.uint8)
-                rgba_out[:, :, :3] = img_arr[:, :, :3]
-                # Nodata regions transparent (0), valid imagery opaque (255)
-                rgba_out[:, :, 3] = np.where(nodata_mask, 0, 255).astype(np.uint8)
-                out_img = Image.fromarray(rgba_out, mode='RGBA')
-            else:
-                out_img = Image.fromarray(img_arr)
+                orig_w, orig_h = img.size
 
-            os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-            out_img.save(args.output, format="PNG", optimize=True)
-            
-            # 7. Write Sidecar Metadata
-            if args.meta_output:
-                meta = {
-                    "source": "ORBINEX Satellite Image Engine",
-                    "platform": args.platform,
-                    "original_dimensions": [orig_w, orig_h],
-                    "output_dimensions": list(out_img.size),
-                    "contrast_stretched": stretch_applied,
-                    "spatial_crop_applied": cropped,
-                    "valid_pixel_pct": valid_pixel_pct,
-                    "swath_edge_detected": bool(valid_pixel_pct < 85.0),
-                    "scene_bbox": [float(x.strip()) for x in args.scene_bbox.split(',')] if args.scene_bbox else None,
-                    "aoi_bbox": [float(x.strip()) for x in args.aoi_bbox.split(',')] if args.aoi_bbox else None,
-                    "attribution": "Contains modified Copernicus Sentinel data [2024], processed by ORBINEX / Element84",
-                    "crs": "EPSG:4326 (WGS84)",
-                    "format": "PNG",
-                    "file_bytes": os.path.getsize(args.output)
-                }
-                with open(args.meta_output, 'w', encoding='utf-8') as f:
-                    json.dump(meta, f, indent=2)
-                    
+                # 3. Spatial Crop if BBoxes provided
+                if args.scene_bbox and args.aoi_bbox:
+                    try:
+                        s_bbox = [float(x.strip()) for x in args.scene_bbox.split(',')]
+                        a_bbox = [float(x.strip()) for x in args.aoi_bbox.split(',')]
+                        if len(s_bbox) == 4 and len(a_bbox) == 4:
+                            img = crop_to_aoi(img, s_bbox, a_bbox, target_size=args.width)
+                            cropped = True
+                    except Exception as e:
+                        sys.stderr.write(f"Warning: AOI crop skipped ({e})\n")
+
+                # 4. Resample to target dimension preserving aspect ratio (if not already cropped)
+                if not cropped:
+                    cur_w, cur_h = img.size
+                    if max(cur_w, cur_h) > args.width:
+                        scale = args.width / float(max(cur_w, cur_h))
+                        new_w = max(32, int(cur_w * scale))
+                        new_h = max(32, int(cur_h * scale))
+                        img = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+        # 5. Percentile Contrast Stretch & Nodata Transparency Masking
+        img_arr = np.array(img)
+        stretch_applied = False
+
+        if img_arr.ndim == 3 and img_arr.shape[2] >= 3:
+            r_c = img_arr[:, :, 0]
+            g_c = img_arr[:, :, 1]
+            b_c = img_arr[:, :, 2]
+            black_nodata = (r_c <= 3) & (g_c <= 3) & (b_c <= 3)
+            white_nodata = (r_c >= 252) & (g_c >= 252) & (b_c >= 252)
+            alpha_nodata = (img_arr[:, :, 3] == 0) if img_arr.shape[2] == 4 else np.zeros_like(black_nodata)
+
+            white_ratio = float(np.mean(white_nodata))
+            if white_ratio > 0.25:
+                nodata_mask = black_nodata | alpha_nodata | white_nodata
+            else:
+                nodata_mask = black_nodata | alpha_nodata
+
+            valid_pixel_pct = round(float(np.mean(~nodata_mask)) * 100.0, 2)
+        else:
+            nodata_mask = np.zeros(img_arr.shape[:2], dtype=bool)
+            valid_pixel_pct = 100.0
+
+        if args.stretch:
+            img_arr = apply_contrast_stretch(img_arr, 0.8, 99.4)
+            stretch_applied = True
+
+        # Subtle unsharp micro-clarity strictly on valid RGB surface without modifying nodata boundaries
+        if img_arr.ndim == 3 and img_arr.shape[2] >= 3 and not cog_streamed and img_arr.shape[0] >= 32 and img_arr.shape[1] >= 32:
+            sharp_rgb = Image.fromarray(img_arr[:, :, :3].astype(np.uint8), mode='RGB').filter(
+                ImageFilter.UnsharpMask(radius=0.8, percent=45, threshold=4)
+            )
+            img_arr[:, :, :3] = np.array(sharp_rgb)
+
+        # 6. Save Output PNG with Alpha transparency for nodata swath edges
+        if img_arr.ndim == 3 and img_arr.shape[2] >= 3:
+            h_out, w_out = img_arr.shape[:2]
+            rgba_out = np.zeros((h_out, w_out, 4), dtype=np.uint8)
+            rgba_out[:, :, :3] = img_arr[:, :, :3]
+            rgba_out[:, :, 3] = np.where(nodata_mask, 0, 255).astype(np.uint8)
+            out_img = Image.fromarray(rgba_out, mode='RGBA')
+        else:
+            out_img = Image.fromarray(img_arr)
+
+        os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+        out_img.save(args.output, format="PNG", optimize=True)
+
+        # 7. Write Sidecar Metadata
+        if args.meta_output:
+            meta = {
+                "source": "ORBINEX Satellite Image Engine",
+                "platform": args.platform,
+                "original_dimensions": [orig_w, orig_h],
+                "output_dimensions": list(out_img.size),
+                "cog_window_streamed": cog_streamed,
+                "contrast_stretched": stretch_applied,
+                "display_enhancement_only": True,
+                "display_enhancement_note": "2%-98% percentile stretch is applied strictly for visual display and does not alter underlying radiometry.",
+                "spatial_crop_applied": cropped,
+                "valid_pixel_pct": valid_pixel_pct,
+                "swath_edge_detected": bool(valid_pixel_pct < 85.0),
+                "scene_bbox": [float(x.strip()) for x in args.scene_bbox.split(',')] if args.scene_bbox else None,
+                "aoi_bbox": [float(x.strip()) for x in args.aoi_bbox.split(',')] if args.aoi_bbox else None,
+                "attribution": "Contains modified Copernicus Sentinel data [2024], processed by ORBINEX / Element84",
+                "crs": "EPSG:4326 (WGS84)",
+                "format": "PNG",
+                "file_bytes": os.path.getsize(args.output)
+            }
+            with open(args.meta_output, 'w', encoding='utf-8') as f:
+                json.dump(meta, f, indent=2)
+
         print(json.dumps({
             "status": "success",
             "output": args.output,
             "dimensions": list(out_img.size),
+            "cog_window_streamed": cog_streamed,
             "file_bytes": os.path.getsize(args.output)
         }))
         

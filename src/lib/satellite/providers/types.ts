@@ -74,6 +74,14 @@ export interface SmallAreaEvaluation {
   limitations: string[];
 }
 
+export type CommercialWorkflowState =
+  | 'ARCHIVE_DISCOVERY_AVAILABLE'
+  | 'ARCHIVE_RECORD_FOUND'
+  | 'QUOTE_AVAILABLE'
+  | 'ORDER_PREPARATION_AVAILABLE'
+  | 'PURCHASE_AUTHORIZED'
+  | 'ORDER_CONFIRMED';
+
 export interface NormalizedSatelliteObservation {
   id: string;
   providerId: string;
@@ -106,6 +114,9 @@ export interface NormalizedSatelliteObservation {
   licensing: LicensingInfo;
   suitability: SmallAreaEvaluation;
   rankingScore?: number;
+  commercialState?: CommercialWorkflowState;
+  isSyntheticCatalogSpec?: boolean;
+  providerStatusReason?: string;
 }
 
 export interface SatelliteDiscoveryQuery {

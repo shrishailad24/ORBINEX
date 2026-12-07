@@ -1,0 +1,9 @@
+# ORBINEX GeoGames — Known Limitations & Scope Boundaries
+
+1. **Active Playable Scope (Phases 1–4 Complete; Phases 5–8 Planned):** Games 1–3 (**GeoDetect**, **GeoGuess AI**, **Disaster Commander**) are completely implemented with real imagery, GIS algorithms, and server scoring. Games 4–7 (**GeoCity Builder**, **Wildfire Guardian**, **Terrain Explorer**, **LandCover Challenge**) are registered modularly with explicit `PLANNED` badges rather than placeholder gameplay.
+2. **Global Scene Bank Size (`10` Real Multi-Continent Scenes):** Current EO challenge pack uses our `10` verified 6-continent Sentinel-2 + WorldCover + GLO-30 `64×64` (`10 m`) chips (`upsampled cleanly to 256×256` RGB PNGs) to avoid heavy bulk downloads onto `D:`. Adding dozens more cities is straightforward via `pilot_acquisition.py` + `export_geogames_assets.py`.
+3. **Reference Mask Definition in GeoDetect:** Spectral reference masks represent calibrated `10 m` Sentinel-2 index transitions (`dNDVI`, gated `dMNDWI`, `dNDBI`, `dNBR`), not manual VHR ground-truth polygons.
+4. **Schematic World Coastlines in GeoGuess SVG:** The interactive coordinate picker uses exact equirectangular `lat/lng` projection over clean schematic continent shapes (preventing external vector tile rate-limiting and working offline cleanly).
+5. **Simulated Hazards in Disaster Commander:** Flooded roads, rockslide closures, and wildfire corridors are simulated GIS graph obstacles informed by real terrain elevation, NOT live real-time weather/emergency feeds.
+6. **Multiplayer Deferred (Phase 10):** Single-player server-scored sessions & shared leaderboard are active; live synchronous `1v1` / team multiplayer rooms await WebSocket room infrastructure and authenticated login requirements.
+7. **Persistence & Storage:** MongoDB Atlas TLS remains offline (`SSL alert number 80`); `geogames_*` scores persist atomically via `.cache/orbinex-data/geogames-isolated-store.json`.

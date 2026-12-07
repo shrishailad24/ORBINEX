@@ -1,28 +1,14 @@
 import { NextResponse } from 'next/server';
-import { nominatimStats } from '@/lib/nominatim';
-import { planetaryEventBus } from '@/lib/satellite/streaming';
+import { evaluateHealthStatus } from '@/lib/health-check';
+
+export const dynamic = 'force-dynamic';
 
 /**
- * ORBINEX — Process Liveness & Planetary Telemetry
+ * ORBINEX — Real Dependency Health & Readiness Probe
+ * Verifies Python runtime, required scientific packages, geospatial workers, and cache writability.
  */
-export async function GET() {
-  return NextResponse.json({
-    status: 'serving',
-    scope: 'process',
-    platform: 'ORBINEX',
-    tagline: 'See the World. Understand the Change.',
-    version: '2.0.0-verified',
-    uptime_seconds: process.uptime ? Math.round(process.uptime()) : null,
-    memory_usage_mb: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
-    nominatim: nominatimStats(),
-    event_bus: planetaryEventBus.getStats(),
-    subsystems: {
-      open_satellite_engine: 'operational',
-      commercial_vhr_engine: 'operational',
-      specialist_ai_engine: 'operational',
-      pdf_report_generator: 'operational',
-      rag_assistant_engine: 'operational',
-    },
-    timestamp: new Date().toISOString(),
-  });
+export async function GET(req?: Request) {
+  const fresh = req ? new URL(req.url).searchParams.get('fresh') === '1' : false;
+  const result = await evaluateHealthStatus({ bypassCache: fresh });
+  return NextResponse.json(result.body, { status: result.httpStatus });
 }

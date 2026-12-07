@@ -1,25 +1,17 @@
 import { NextResponse } from 'next/server';
 import { isRateLimited, getClientIp } from '@/lib/ssrf-guard';
+import { resolveEntityFallback, type EntityType } from '@/lib/intel-fallback';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * Thin proxy to the OSIRIS Intelligence Layer (osiris-intel).
- *
- * In Docker: fetches from http://osiris-intel:4000/resolve
- * In dev:    fetches from http://localhost:4000/resolve
- *
- * All intelligence logic lives in the intel container — this route
- * just validates the request and forwards it.
+ * Intelligence entity resolver with optional external `INTEL_URL` sidecar proxy
+ * and built-in single-service fallback (`resolveEntityFallback`) when `INTEL_URL`
+ * is unset (e.g. unified Render Web Service deployment).
  */
+const EXPLICIT_INTEL_URL = process.env.INTEL_URL?.trim() || '';
 
-const INTEL_URL = process.env.INTEL_URL || (
-  process.env.NODE_ENV === 'production'
-    ? 'http://osiris-intel:4000'
-    : 'http://localhost:4000'
-);
-
-const ALLOWED_TYPES = new Set(['aircraft', 'vessel', 'company', 'person', 'ip', 'country']);
+const ALLOWED_TYPES = new Set<EntityType>(['aircraft', 'vessel', 'company', 'person', 'ip', 'country']);
 
 export async function GET(req: Request) {
   const clientIp = getClientIp(req);
@@ -28,7 +20,7 @@ export async function GET(req: Request) {
   }
 
   const { searchParams } = new URL(req.url);
-  const type = (searchParams.get('type') || '').toLowerCase().trim();
+  const type = (searchParams.get('type') || '').toLowerCase().trim() as EntityType;
   const id = (searchParams.get('id') || '').trim();
 
   if (!type || !ALLOWED_TYPES.has(type)) {
@@ -41,36 +33,56 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Invalid id (2-200 chars)' }, { status: 400 });
   }
 
-  try {
-    const params = new URLSearchParams({ type, id });
-    // Forward extra aircraft properties to the intel brain
-    for (const key of ['registration', 'model', 'icao24']) {
-      const val = searchParams.get(key);
-      if (val) params.set(key, val);
-    }
-    const res = await fetch(`${INTEL_URL}/resolve?${params}`, {
-      signal: AbortSignal.timeout(15000),
-      headers: { 'X-Forwarded-For': clientIp },
-    });
+  const extraProps = {
+    registration: searchParams.get('registration') || undefined,
+    model: searchParams.get('model') || undefined,
+    icao24: searchParams.get('icao24') || undefined,
+  };
 
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      return NextResponse.json(
-        { error: body.error || `Intel layer returned ${res.status}`, nodes: [], links: [] },
-        { status: res.status },
-      );
-    }
+  // Use external intel sidecar only when explicitly configured via INTEL_URL
+  // (or optional localhost:4000 listener in development), otherwise serve in-process fallback.
+  const targetIntelUrl =
+    EXPLICIT_INTEL_URL ||
+    (process.env.NODE_ENV !== 'production' ? 'http://localhost:4000' : '');
 
-    const data = await res.json();
-    return NextResponse.json(data, {
-      // A partial graph (a provider did not answer) must not sit in a shared cache for an hour.
-      headers: { 'Cache-Control': data.degraded ? 'no-store' : 'public, s-maxage=3600, stale-while-revalidate=7200' },
-    });
-  } catch (e) {
-    console.error('[OSIRIS] Intel proxy error:', e instanceof Error ? e.message : e);
-    return NextResponse.json(
-      { error: 'Intelligence layer unavailable', nodes: [], links: [] },
-      { status: 502 },
-    );
+  if (targetIntelUrl) {
+    try {
+      const params = new URLSearchParams({ type, id });
+      for (const [key, val] of Object.entries(extraProps)) {
+        if (val) params.set(key, val);
+      }
+      const timeoutMs = EXPLICIT_INTEL_URL ? 15000 : 1200;
+      const res = await fetch(`${targetIntelUrl}/resolve?${params}`, {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'X-Forwarded-For': clientIp },
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        return NextResponse.json(data, {
+          headers: {
+            'Cache-Control': data.degraded ? 'no-store' : 'public, s-maxage=3600, stale-while-revalidate=7200',
+          },
+        });
+      }
+      if (EXPLICIT_INTEL_URL) {
+        const body = await res.json().catch(() => ({}));
+        return NextResponse.json(
+          { error: body.error || `Intel layer returned ${res.status}`, nodes: [], links: [] },
+          { status: res.status },
+        );
+      }
+    } catch (e) {
+      if (EXPLICIT_INTEL_URL) {
+        console.warn('[ORBINEX] External INTEL_URL unavailable, falling back to in-process resolver:', e instanceof Error ? e.message : e);
+      }
+    }
   }
+
+  const fallbackResult = await resolveEntityFallback(type, id, extraProps);
+  return NextResponse.json(fallbackResult, {
+    headers: {
+      'Cache-Control': fallbackResult.degraded ? 'no-store' : 'public, s-maxage=3600, stale-while-revalidate=7200',
+    },
+  });
 }

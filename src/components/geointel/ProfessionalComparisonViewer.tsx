@@ -79,9 +79,19 @@ export default function ProfessionalComparisonViewer({
 
   // Container References
   const containerRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const swipeContainerRef = useRef<HTMLDivElement>(null);
   const isDividerDraggingRef = useRef<boolean>(false);
   const flickerTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const [imageAspect, setImageAspect] = useState<number>(640 / 575);
+
+  const handleImageLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth, naturalHeight } = e.currentTarget;
+    if (naturalWidth > 0 && naturalHeight > 0) {
+      const ratio = Math.max(0.55, Math.min(1.85, naturalWidth / naturalHeight));
+      setImageAspect(ratio);
+    }
+  }, []);
 
   // Multi-Resolution Analysis
   const resolutionAsymmetry = useMemo(() => {
@@ -100,14 +110,15 @@ export default function ProfessionalComparisonViewer({
       const newZoom = Math.min(8.0, Math.max(1.0, Math.round((prev.zoom + delta) * 10) / 10));
       if (newZoom === prev.zoom) return prev;
 
-      if (!containerRef.current || !focalPoint) {
+      const targetEl = viewportRef.current || containerRef.current;
+      if (!targetEl || !focalPoint) {
         return {
           ...prev,
           zoom: newZoom,
         };
       }
 
-      const rect = containerRef.current.getBoundingClientRect();
+      const rect = targetEl.getBoundingClientRect();
       const relX = focalPoint.clientX - rect.left - rect.width / 2;
       const relY = focalPoint.clientY - rect.top - rect.height / 2;
 
@@ -151,10 +162,11 @@ export default function ProfessionalComparisonViewer({
   }, [interactionTool, mode, transform.panX, transform.panY]);
 
   const handlePointerMove = useCallback((e: React.PointerEvent) => {
-    if (isDraggingRef.current && containerRef.current) {
+    const targetEl = viewportRef.current || containerRef.current;
+    if (isDraggingRef.current && targetEl) {
       const dx = e.clientX - dragStartRef.current.x;
       const dy = e.clientY - dragStartRef.current.y;
-      const rect = containerRef.current.getBoundingClientRect();
+      const rect = targetEl.getBoundingClientRect();
       const clamped = clampViewportPan(
         dragStartRef.current.startPanX + dx,
         dragStartRef.current.startPanY + dy,
@@ -438,7 +450,11 @@ export default function ProfessionalComparisonViewer({
 
       {/* 3. Main Synchronized Viewport Area */}
       <div
-        className="relative flex-1 min-h-[340px] md:min-h-[420px] bg-[#030609] overflow-hidden select-none cursor-crosshair"
+        ref={viewportRef}
+        className={`relative bg-[#030609] overflow-hidden select-none cursor-crosshair ${
+          isFullscreen ? 'flex-1 min-h-0' : 'w-full'
+        }`}
+        style={!isFullscreen && mode !== 'side-by-side' ? { aspectRatio: String(imageAspect) } : undefined}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -465,8 +481,10 @@ export default function ProfessionalComparisonViewer({
             <div className="absolute inset-0 w-full h-full overflow-hidden">
               {afterImageUrl ? (
                 <img
+                  key={`swipe-after-${afterImageUrl}`}
                   src={afterImageUrl}
                   alt="Contemporary Satellite Observation"
+                  onLoad={handleImageLoad}
                   style={transformStyle}
                   className="w-full h-full object-contain pointer-events-none"
                 />
@@ -486,8 +504,10 @@ export default function ProfessionalComparisonViewer({
             >
               {beforeImageUrl ? (
                 <img
+                  key={`swipe-before-${beforeImageUrl}`}
                   src={beforeImageUrl}
                   alt="Historical Satellite Observation"
+                  onLoad={handleImageLoad}
                   style={transformStyle}
                   className="w-full h-full object-contain pointer-events-none"
                 />
@@ -504,15 +524,15 @@ export default function ProfessionalComparisonViewer({
             <div
               className="absolute top-0 bottom-0 pointer-events-none border-r-2 border-[#00E5FF] shadow-[0_0_12px_#00E5FF]"
               style={{ left: `${sliderPos}%` }}
+            />
+            {/* Central Divider Handle Knob (clamped so it stays fully visible at 0% and 100%) */}
+            <div
+              onPointerDown={handleDividerPointerDown}
+              style={{ left: `clamp(14px, ${sliderPos}%, calc(100% - 14px))` }}
+              className="pointer-events-auto absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-6 h-6 rounded-full bg-[#00E5FF] text-black flex items-center justify-center text-[10px] font-bold shadow-[0_0_15px_#00E5FF] cursor-ew-resize hover:scale-110 active:scale-95 transition-transform"
+              title="Drag to Compare (or use Left/Right arrow keys)"
             >
-              {/* Central Divider Handle Knob */}
-              <div
-                onPointerDown={handleDividerPointerDown}
-                className="pointer-events-auto absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-6 h-6 rounded-full bg-[#00E5FF] text-black flex items-center justify-center text-[10px] font-bold shadow-[0_0_15px_#00E5FF] cursor-ew-resize hover:scale-110 active:scale-95 transition-transform"
-                title="Drag to Compare (or use Left/Right arrow keys)"
-              >
-                ⇄
-              </div>
+              ⇄
             </div>
 
             {/* Floating Telemetry Badges */}
@@ -532,16 +552,23 @@ export default function ProfessionalComparisonViewer({
 
         {/* MODE B: Side-by-Side Synchronized Mode */}
         {mode === 'side-by-side' && (
-          <div className="absolute inset-0 grid grid-cols-1 md:grid-cols-2 gap-1 p-1 bg-black/90">
+          <div className={`grid gap-1 p-1 bg-black/90 ${
+            isFullscreen ? 'absolute inset-0 grid-cols-1 md:grid-cols-2' : 'grid-cols-1 w-full'
+          }`}>
             {/* Viewport 1: BEFORE */}
-            <div className="relative w-full h-full overflow-hidden rounded border border-cyan-500/30 bg-[#060B11]">
+            <div
+              className="relative w-full h-full overflow-hidden rounded border border-cyan-500/30 bg-[#060B11]"
+              style={!isFullscreen ? { aspectRatio: String(imageAspect) } : undefined}
+            >
               <div className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-black/85 text-cyan-300 font-mono text-[8.5px] font-bold border border-cyan-500/40">
-                HISTORICAL: {beforeScene?.datetime ? beforeScene.datetime.slice(0, 10) : 'Before'} ({beforeSpec.nativeGsdMeters}m)
+                HISTORICAL: {beforeScene?.datetime ? beforeScene.datetime.slice(0, 10) : 'Before'} ({/\.tiff?(\?|&|$)/i.test(beforeImageUrl) ? `${beforeSpec.nativeGsdMeters}m COG` : 'Overview Preview'})
               </div>
               {beforeImageUrl ? (
                 <img
+                  key={`sbs-before-${beforeImageUrl}`}
                   src={beforeImageUrl}
                   alt="Before Scene"
+                  onLoad={handleImageLoad}
                   style={transformStyle}
                   className="w-full h-full object-contain pointer-events-none"
                 />
@@ -554,14 +581,19 @@ export default function ProfessionalComparisonViewer({
             </div>
 
             {/* Viewport 2: AFTER (Locked in 1:1 Synchronized Transform) */}
-            <div className="relative w-full h-full overflow-hidden rounded border border-[#00E5FF]/30 bg-[#060B11]">
+            <div
+              className="relative w-full h-full overflow-hidden rounded border border-[#00E5FF]/30 bg-[#060B11]"
+              style={!isFullscreen ? { aspectRatio: String(imageAspect) } : undefined}
+            >
               <div className="absolute top-2 right-2 z-10 px-2 py-0.5 rounded bg-black/85 text-[#00E5FF] font-mono text-[8.5px] font-bold border border-[#00E5FF]/40">
-                CONTEMPORARY: {afterScene?.datetime ? afterScene.datetime.slice(0, 10) : 'After'} ({afterSpec.nativeGsdMeters}m)
+                CONTEMPORARY: {afterScene?.datetime ? afterScene.datetime.slice(0, 10) : 'After'} ({/\.tiff?(\?|&|$)/i.test(afterImageUrl) ? `${afterSpec.nativeGsdMeters}m COG` : 'Overview Preview'})
               </div>
               {afterImageUrl ? (
                 <img
+                  key={`sbs-after-${afterImageUrl}`}
                   src={afterImageUrl}
                   alt="After Scene"
+                  onLoad={handleImageLoad}
                   style={transformStyle}
                   className="w-full h-full object-contain pointer-events-none"
                 />
@@ -582,8 +614,10 @@ export default function ProfessionalComparisonViewer({
             <div className="absolute inset-0 w-full h-full overflow-hidden">
               {beforeImageUrl ? (
                 <img
+                  key={`ovl-before-${beforeImageUrl}`}
                   src={beforeImageUrl}
                   alt="Historical Baseline"
+                  onLoad={handleImageLoad}
                   style={transformStyle}
                   className="w-full h-full object-contain pointer-events-none"
                 />
@@ -604,8 +638,10 @@ export default function ProfessionalComparisonViewer({
             >
               {afterImageUrl ? (
                 <img
+                  key={`ovl-after-${afterImageUrl}`}
                   src={afterImageUrl}
                   alt="Contemporary Layer"
+                  onLoad={handleImageLoad}
                   style={transformStyle}
                   className="w-full h-full object-contain pointer-events-none"
                 />

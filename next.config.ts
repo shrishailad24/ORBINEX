@@ -1,6 +1,13 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  distDir: process.env.NEXT_DIST_DIR || '.next',
+  experimental: {
+    agentUpgrade: 'security',
+    ...(process.platform === 'win32' && !process.env.VERCEL
+      ? { turbopackPluginRuntimeStrategy: 'workerThreads' as const }
+      : {}),
+  },
   turbopack: {
     rules: {
       'maplibre-gl.mjs': {
@@ -24,7 +31,12 @@ const nextConfig: NextConfig = {
      standalone build is told to bring the two engine files along. */
   serverExternalPackages: ['ws', 'onnxruntime-web'],
   outputFileTracingIncludes: {
-    '/api/**': ['./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs', './node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm'],
+    '/api/**': [
+      './node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
+      './node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
+      './src/lib/satellite/*.py',
+      './src/lib/gee/*.py',
+    ],
   },
   transpilePackages: ['react-map-gl', 'mapbox-gl', 'maplibre-gl'],
   // Type errors block the build again. They were suppressed while 17 stood

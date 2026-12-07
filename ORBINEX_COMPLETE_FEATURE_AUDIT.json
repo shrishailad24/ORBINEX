@@ -1,0 +1,54 @@
+{
+  "auditDate": "2026-12-07",
+  "projectDirectory": "D:\\orbinex-render-deploy",
+  "gitBranch": "emergency-render-deploy",
+  "gitCommit": "e80a1a4364f6b5cfa53969c84f11b0e3b2ed5152",
+  "deploymentReadiness": "READY FOR STAGING ONLY",
+  "summary": {
+    "totalFeatures": 24,
+    "pass": 15,
+    "partial": 4,
+    "fail": 1,
+    "blocked": 3,
+    "notImplemented": 1,
+    "notTested": 0
+  },
+  "automatedTests": {
+    "typescript": { "errors": 0, "exitCode": 0 },
+    "vitest": {
+      "filesPassed": 172,
+      "filesSkipped": 2,
+      "filesTotal": 174,
+      "testsPassed": 1746,
+      "testsSkipped": 28,
+      "testsTotal": 1774,
+      "failed": 0,
+      "durationSeconds": 71.77
+    },
+    "gitDiffCheckExitCode": 0
+  },
+  "integrations": {
+    "mongodbAtlas": "BLOCKED (TLS Alert 80 on dynamic IP 157.50.205.82; ISOLATED_LOCAL_STORE fallback active)",
+    "firebase": "PASS",
+    "sentinel1": "PASS",
+    "sentinel2": "PASS",
+    "stac": "PASS",
+    "googleEarthEngine": "BLOCKED (GEE_NOT_CONFIGURED)",
+    "apacheSpark": "PASS (local mode PySpark 3.5.5)",
+    "kafka": "NOT IMPLEMENTED",
+    "pytorch": "PASS (2.10.0+cpu, 64 checkpoints)",
+    "pdfReports": "PASS"
+  },
+  "liveApiProbes": [
+    { "endpoint": "/api/health", "status": 200 },
+    { "endpoint": "/api/geogames/catalog", "status": 200 },
+    { "endpoint": "/api/properties", "status": 401 },
+    { "endpoint": "/api/database/health", "status": 503 },
+    { "endpoint": "/api/geosearch?q=Bengaluru", "status": 200 },
+    { "endpoint": "/api/stats", "status": 500 },
+    { "endpoint": "/api/gee/health", "status": 200 },
+    { "endpoint": "/api/satellite/search?lat=15.7784&lng=75.1117&platform=Sentinel-2", "status": 200 },
+    { "endpoint": "/api/research/health", "status": 200 },
+    { "endpoint": "/api/research/spark/health", "status": 200 }
+  ]
+}

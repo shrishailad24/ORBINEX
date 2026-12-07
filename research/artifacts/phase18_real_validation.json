@@ -1,0 +1,2567 @@
+{
+  "experiment_version": "phase18-real-world-v1",
+  "source_type": "real_stac",
+  "reference_label_quality": "experimental_reference (ESA WorldCover 10m v100/v200, CC BY 4.0; ~74-77% global accuracy, not independent field survey)",
+  "hardware": {
+    "cpu_count": 12,
+    "cuda_available": false,
+    "device": "cpu",
+    "torch_version": "2.10.0+cpu"
+  },
+  "split_summary": {
+    "source_tiles_total": 128,
+    "train_tiles": 72,
+    "val_tiles": 40,
+    "in_test_tiles": 16,
+    "out_test_dhubri_2021_tiles": 64,
+    "temporal_dhubri_2020_tiles": 64,
+    "spatial_leakage_violations": []
+  },
+  "pyspark_pipeline": {
+    "spark_version": "3.5.5",
+    "master": "local[4]",
+    "total_valid_pixels": 101384,
+    "partition_count": 24,
+    "sql_class_stats": [
+      {
+        "region_id": "bengaluru_peri_2021",
+        "split": "in_test",
+        "label": 0,
+        "class_name": "Vegetation",
+        "pixel_count": 4865,
+        "mean_ndvi": 0.6203,
+        "mean_ndwi": -0.6824,
+        "mean_ndbi": 0.0698,
+        "mean_valid_frac": 1.0
+      },
+      {
+        "region_id": "bengaluru_peri_2021",
+        "split": "in_test",
+        "label": 1,
+        "class_name": "Water",
+        "pixel_count": 39,
+        "mean_ndvi": 0.3781,
+        "mean_ndwi": -0.3439,
+        "mean_ndbi": 0.0352,
+        "mean_valid_frac": 1.0
+      },
+      {
+        "region_id": "bengaluru_peri_2021",
+        "split": "in_test",
+        "label": 2,
+        "class_name": "Built-up",
+        "pixel_count": 530,
+        "mean_ndvi": 0.4668,
+        "mean_ndwi": -0.5575,
+        "mean_ndbi": 0.1004,
+        "mean_valid_frac": 1.0
+      },
+      {
+        "region_id": "bengaluru_peri_2021",
+        "split": "in_test",
+        "label": 3,
+        "class_name": "Bare soil / sediment",
+        "pixel_count": 100,
+        "mean_ndvi": 0.2275,
+        "mean_ndwi": -0.3834,
+        "mean_ndbi": 0.1782,
+        "mean_valid_frac": 0.9967
+      },
+      {
+        "region_id": "bengaluru_peri_2021",
+        "split": "in_test",
+        "label": 4,
+        "class_name": "Cropland",
+        "pixel_count": 2658,
+        "mean_ndvi": 0.5348,
+        "mean_ndwi": -0.671,
+        "mean_ndbi": 0.1196,
+        "mean_valid_frac": 1.0
+      },
+      {
+        "region_id": "bengaluru_peri_2021",
+        "split": "train",
+        "label": 0,
+        "class_name": "Vegetation",
+        "pixel_count": 6362,
+        "mean_ndvi": 0.6763,
+        "mean_ndwi": -0.7047,
+        "mean_ndbi": -0.0131,
+        "mean_valid_frac": 0.9997
+      },
+      {
+        "region_id": "bengaluru_peri_2021",
+        "split": "train",
+        "label": 1,
+        "class_name": "Water",
+        "pixel_count": 154,
+        "mean_ndvi": -0.1944,
+        "mean_ndwi": 0.2956,
+        "mean_ndbi": 0.3783,
+        "mean_valid_frac": 0.9805
+      },
+      {
+        "region_id": "bengaluru_peri_2021",
+        "split": "train",
+        "label": 2,
+        "class_name": "Built-up",
+        "pixel_count": 1678,
+        "mean_ndvi": 0.4391,
+        "mean_ndwi": -0.5001,
+        "mean_ndbi": 0.0518,
+        "mean_valid_frac": 0.9917
+      },
+      {
+        "region_id": "bengaluru_peri_2021",
+        "split": "train",
+        "label": 3,
+        "class_name": "Bare soil / sediment",
+        "pixel_count": 174,
+        "mean_ndvi": 0.1629,
+        "mean_ndwi": -0.312,
+        "mean_ndbi": 0.1815,
+        "mean_valid_frac": 0.9732
+      },
+      {
+        "region_id": "bengaluru_peri_2021",
+        "split": "train",
+        "label": 4,
+        "class_name": "Cropland",
+        "pixel_count": 5489,
+        "mean_ndvi": 0.5813,
+        "mean_ndwi": -0.6762,
+        "mean_ndbi": 0.0762,
+        "mean_valid_frac": 0.9999
+      },
+      {
+        "region_id": "bengaluru_urban_2021",
+        "split": "in_test",
+        "label": 0,
+        "class_name": "Vegetation",
+        "pixel_count": 1152,
+        "mean_ndvi": 0.7152,
+        "mean_ndwi": -0.7215,
+        "mean_ndbi": -0.1467,
+        "mean_valid_frac": 0.9994
+      },
+      {
+        "region_id": "bengaluru_urban_2021",
+        "split": "in_test",
+        "label": 1,
+        "class_name": "Water",
+        "pixel_count": 96,
+        "mean_ndvi": 0.1805,
+        "mean_ndwi": 0.0221,
+        "mean_ndbi": -0.0319,
+        "mean_valid_frac": 0.9167
+      },
+      {
+        "region_id": "bengaluru_urban_2021",
+        "split": "in_test",
+        "label": 2,
+        "class_name": "Built-up",
+        "pixel_count": 6514,
+        "mean_ndvi": 0.3006,
+        "mean_ndwi": -0.3799,
+        "mean_ndbi": 0.0645,
+        "mean_valid_frac": 0.9981
+      },
+      {
+        "region_id": "bengaluru_urban_2021",
+        "split": "in_test",
+        "label": 3,
+        "class_name": "Bare soil / sediment",
+        "pixel_count": 14,
+        "mean_ndvi": 0.2604,
+        "mean_ndwi": -0.4226,
+        "mean_ndbi": 0.0749,
+        "mean_valid_frac": 1.0
+      },
+      {
+        "region_id": "bengaluru_urban_2021",
+        "split": "in_test",
+        "label": 4,
+        "class_name": "Cropland",
+        "pixel_count": 416,
+        "mean_ndvi": 0.5639,
+        "mean_ndwi": -0.6237,
+        "mean_ndbi": -0.0062,
+        "mean_valid_frac": 0.9952
+      },
+      {
+        "region_id": "bengaluru_urban_2021",
+        "split": "train",
+        "label": 0,
+        "class_name": "Vegetation",
+        "pixel_count": 2814,
+        "mean_ndvi": 0.7449,
+        "mean_ndwi": -0.7386,
+        "mean_ndbi": -0.123,
+        "mean_valid_frac": 0.996
+      },
+      {
+        "region_id": "bengaluru_urban_2021",
+        "split": "train",
+        "label": 1,
+        "class_name": "Water",
+        "pixel_count": 377,
+        "mean_ndvi": 0.1713,
+        "mean_ndwi": 0.0746,
+        "mean_ndbi": -0.1823,
+        "mean_valid_frac": 0.9469
+      },
+      {
+        "region_id": "bengaluru_urban_2021",
+        "split": "train",
+        "label": 2,
+        "class_name": "Built-up",
+        "pixel_count": 7200,
+        "mean_ndvi": 0.3105,
+        "mean_ndwi": -0.3866,
+        "mean_ndbi": 0.0432,
+        "mean_valid_frac": 0.9958
+      },
+      {
+        "region_id": "bengaluru_urban_2021",
+        "split": "train",
+        "label": 3,
+        "class_name": "Bare soil / sediment",
+        "pixel_count": 58,
+        "mean_ndvi": 0.2121,
+        "mean_ndwi": -0.4272,
+        "mean_ndbi": 0.1168,
+        "mean_valid_frac": 1.0
+      },
+      {
+        "region_id": "bengaluru_urban_2021",
+        "split": "train",
+        "label": 4,
+        "class_name": "Cropland",
+        "pixel_count": 692,
+        "mean_ndvi": 0.6059,
+        "mean_ndwi": -0.6608,
+        "mean_ndbi": -0.1033,
+        "mean_valid_frac": 0.9908
+      },
+      {
+        "region_id": "bengaluru_urban_2021",
+        "split": "train",
+        "label": 5,
+        "class_name": "Wetland",
+        "pixel_count": 2,
+        "mean_ndvi": 0.8288,
+        "mean_ndwi": -0.6742,
+        "mean_ndbi": -0.3393,
+        "mean_valid_frac": 1.0
+      },
+      {
+        "region_id": "dhubri_2021",
+        "split": "out_test",
+        "label": 0,
+        "class_name": "Vegetation",
+        "pixel_count": 9626,
+        "mean_ndvi": 0.7153,
+        "mean_ndwi": -0.7536,
+        "mean_ndbi": 0.0124,
+        "mean_valid_frac": 0.9726
+      },
+      {
+        "region_id": "dhubri_2021",
+        "split": "out_test",
+        "label": 1,
+        "class_name": "Water",
+        "pixel_count": 13915,
+        "mean_ndvi": 0.1057,
+        "mean_ndwi": -0.1552,
+        "mean_ndbi": 0.1808,
+        "mean_valid_frac": 0.9441
+      },
+      {
+        "region_id": "dhubri_2021",
+        "split": "out_test",
+        "label": 2,
+        "class_name": "Built-up",
+        "pixel_count": 827,
+        "mean_ndvi": 0.8119,
+        "mean_ndwi": -0.8665,
+        "mean_ndbi": 0.0169,
+        "mean_valid_frac": 0.9915
+      },
+      {
+        "region_id": "dhubri_2021",
+        "split": "out_test",
+        "label": 3,
+        "class_name": "Bare soil / sediment",
+        "pixel_count": 4412,
+        "mean_ndvi": 0.1622,
+        "mean_ndwi": -0.2326,
+        "mean_ndbi": 0.2202,
+        "mean_valid_frac": 0.9831
+      },
+      {
+        "region_id": "dhubri_2021",
+        "split": "out_test",
+        "label": 4,
+        "class_name": "Cropland",
+        "pixel_count": 31189,
+        "mean_ndvi": 0.6902,
+        "mean_ndwi": -0.7505,
+        "mean_ndbi": -0.0009,
+        "mean_valid_frac": 0.9472
+      },
+      {
+        "region_id": "dhubri_2021",
+        "split": "out_test",
+        "label": 5,
+        "class_name": "Wetland",
+        "pixel_count": 31,
+        "mean_ndvi": 0.9885,
+        "mean_ndwi": -0.9758,
+        "mean_ndbi": -0.365,
+        "mean_valid_frac": 1.0
+      }
+    ],
+    "spark_psi_by_feature": {
+      "NDVI": 0.470928,
+      "NDWI": 0.746283,
+      "MNDWI": 0.698045,
+      "NDBI": 0.763957,
+      "B04_mean": 0.47621,
+      "B08_mean": 1.618814,
+      "B11_mean": 0.397768
+    },
+    "mllib_rf_in_domain": {
+      "overall_accuracy": 0.7816,
+      "balanced_accuracy": 0.6478,
+      "macro_f1": 0.6713,
+      "weighted_f1": 0.7837,
+      "mean_iou": 0.5322,
+      "ece": 0.037395,
+      "brier_score": 0.294806,
+      "nll": 0.515801,
+      "num_valid_pixels": 16384,
+      "per_class": {
+        "Vegetation": {
+          "precision": 0.7934,
+          "recall": 0.6478,
+          "f1": 0.7133,
+          "iou": 0.5543,
+          "support": 6017
+        },
+        "Water": {
+          "precision": 0.8108,
+          "recall": 0.6667,
+          "f1": 0.7317,
+          "iou": 0.5769,
+          "support": 135
+        },
+        "Built-up": {
+          "precision": 0.9147,
+          "recall": 0.9077,
+          "f1": 0.9112,
+          "iou": 0.8369,
+          "support": 7044
+        },
+        "Bare soil / sediment": {
+          "precision": 0.6923,
+          "recall": 0.2368,
+          "f1": 0.3529,
+          "iou": 0.2143,
+          "support": 114
+        },
+        "Cropland": {
+          "precision": 0.5535,
+          "recall": 0.7798,
+          "f1": 0.6474,
+          "iou": 0.4786,
+          "support": 3074
+        },
+        "Wetland": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "iou": 0.0,
+          "support": 0
+        }
+      }
+    },
+    "mllib_rf_out_domain": {
+      "overall_accuracy": 0.2375,
+      "balanced_accuracy": 0.2019,
+      "macro_f1": 0.1634,
+      "weighted_f1": 0.2737,
+      "mean_iou": 0.0977,
+      "ece": 0.394123,
+      "brier_score": 0.995117,
+      "nll": 2.394434,
+      "num_valid_pixels": 65536,
+      "per_class": {
+        "Vegetation": {
+          "precision": 0.2369,
+          "recall": 0.6499,
+          "f1": 0.3472,
+          "iou": 0.2101,
+          "support": 10490
+        },
+        "Water": {
+          "precision": 0.9775,
+          "recall": 0.2246,
+          "f1": 0.3652,
+          "iou": 0.2234,
+          "support": 15257
+        },
+        "Built-up": {
+          "precision": 0.0062,
+          "recall": 0.1852,
+          "f1": 0.012,
+          "iou": 0.0061,
+          "support": 907
+        },
+        "Bare soil / sediment": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "iou": 0.0,
+          "support": 4813
+        },
+        "Cropland": {
+          "precision": 0.8238,
+          "recall": 0.1515,
+          "f1": 0.256,
+          "iou": 0.1468,
+          "support": 34034
+        },
+        "Wetland": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "iou": 0.0,
+          "support": 35
+        }
+      }
+    },
+    "etl_seconds": 475.0344,
+    "mllib_train_seconds": 42.5801,
+    "note": "Executed cleanly on Apache Spark local mode using Spark SQL + MLlib RandomForest over masked Sentinel-2 spectral/index features."
+  },
+  "validation_only_tuning": {
+    "best_lightgbm": {
+      "max_depth": 10,
+      "learning_rate": 0.1,
+      "val_macro_f1": 0.7482
+    },
+    "best_random_forest": {
+      "max_depth": 16,
+      "n_estimators": 100,
+      "val_macro_f1": 0.7403
+    },
+    "best_geoshiftnet": {
+      "lr": 0.0035,
+      "lambda_domain": 0.0,
+      "val_macro_f1": 0.6297
+    },
+    "trials": {
+      "lightgbm": [
+        {
+          "max_depth": 6,
+          "learning_rate": 0.05,
+          "val_macro_f1": 0.7307,
+          "val_oa": 0.7878
+        },
+        {
+          "max_depth": 6,
+          "learning_rate": 0.1,
+          "val_macro_f1": 0.7449,
+          "val_oa": 0.7977
+        },
+        {
+          "max_depth": 10,
+          "learning_rate": 0.05,
+          "val_macro_f1": 0.7388,
+          "val_oa": 0.7935
+        },
+        {
+          "max_depth": 10,
+          "learning_rate": 0.1,
+          "val_macro_f1": 0.7482,
+          "val_oa": 0.7996
+        }
+      ],
+      "random_forest": [
+        {
+          "max_depth": 10,
+          "n_estimators": 100,
+          "val_macro_f1": 0.7263,
+          "val_oa": 0.7765
+        },
+        {
+          "max_depth": 16,
+          "n_estimators": 100,
+          "val_macro_f1": 0.7403,
+          "val_oa": 0.8021
+        }
+      ],
+      "geoshiftnet": [
+        {
+          "lr": 0.002,
+          "lambda_domain": 0.0,
+          "val_macro_f1": 0.5842
+        },
+        {
+          "lr": 0.002,
+          "lambda_domain": 0.1,
+          "val_macro_f1": 0.4563
+        },
+        {
+          "lr": 0.0035,
+          "lambda_domain": 0.0,
+          "val_macro_f1": 0.6297
+        },
+        {
+          "lr": 0.0035,
+          "lambda_domain": 0.1,
+          "val_macro_f1": 0.6231
+        }
+      ]
+    }
+  },
+  "multiseed_summary": [
+    {
+      "model": "random_forest",
+      "family": "classical",
+      "in_oa_mean": 0.7763,
+      "in_macro_f1_mean": 0.6736,
+      "out_oa_mean": 0.2049,
+      "out_oa_std": 0.005,
+      "out_macro_f1_mean": 0.1536,
+      "out_macro_f1_std": 0.0012,
+      "out_ece_mean": 0.4162,
+      "out_brier_mean": 1.0222,
+      "out_nll_mean": 4.8955,
+      "train_seconds_mean": 53.0
+    },
+    {
+      "model": "xgboost",
+      "family": "classical",
+      "in_oa_mean": 0.8008,
+      "in_macro_f1_mean": 0.6838,
+      "out_oa_mean": 0.2641,
+      "out_oa_std": 0.0092,
+      "out_macro_f1_mean": 0.1876,
+      "out_macro_f1_std": 0.0045,
+      "out_ece_mean": 0.4536,
+      "out_brier_mean": 1.0935,
+      "out_nll_mean": 2.6665,
+      "train_seconds_mean": 8.51
+    },
+    {
+      "model": "lightgbm",
+      "family": "classical",
+      "in_oa_mean": 0.75,
+      "in_macro_f1_mean": 0.5805,
+      "out_oa_mean": 0.2128,
+      "out_oa_std": 0.0302,
+      "out_macro_f1_mean": 0.1598,
+      "out_macro_f1_std": 0.0231,
+      "out_ece_mean": 0.7573,
+      "out_brier_mean": 1.5267,
+      "out_nll_mean": 19.1395,
+      "train_seconds_mean": 5.73
+    },
+    {
+      "model": "unet",
+      "family": "deep_learning",
+      "in_oa_mean": 0.7681,
+      "in_macro_f1_mean": 0.594,
+      "out_oa_mean": 0.2377,
+      "out_oa_std": 0.0427,
+      "out_macro_f1_mean": 0.1549,
+      "out_macro_f1_std": 0.0257,
+      "out_ece_mean": 0.4031,
+      "out_brier_mean": 1.0149,
+      "out_nll_mean": 2.1115,
+      "train_seconds_mean": 6.88
+    },
+    {
+      "model": "siamese_unet",
+      "family": "deep_learning",
+      "in_oa_mean": 0.7462,
+      "in_macro_f1_mean": 0.5728,
+      "out_oa_mean": 0.3583,
+      "out_oa_std": 0.0466,
+      "out_macro_f1_mean": 0.2249,
+      "out_macro_f1_std": 0.0232,
+      "out_ece_mean": 0.1697,
+      "out_brier_mean": 0.8084,
+      "out_nll_mean": 1.6329,
+      "train_seconds_mean": 9.73
+    },
+    {
+      "model": "temporal_transformer",
+      "family": "deep_learning",
+      "in_oa_mean": 0.7417,
+      "in_macro_f1_mean": 0.5739,
+      "out_oa_mean": 0.2381,
+      "out_oa_std": 0.0173,
+      "out_macro_f1_mean": 0.1586,
+      "out_macro_f1_std": 0.0106,
+      "out_ece_mean": 0.5341,
+      "out_brier_mean": 1.1786,
+      "out_nll_mean": 2.53,
+      "train_seconds_mean": 28.86
+    },
+    {
+      "model": "geoshiftnet_no_da",
+      "family": "geoshiftnet",
+      "in_oa_mean": 0.75,
+      "in_macro_f1_mean": 0.5819,
+      "out_oa_mean": 0.2546,
+      "out_oa_std": 0.0432,
+      "out_macro_f1_mean": 0.1839,
+      "out_macro_f1_std": 0.0185,
+      "out_ece_mean": 0.4729,
+      "out_brier_mean": 1.0588,
+      "out_nll_mean": 2.1207,
+      "train_seconds_mean": 35.7,
+      "out_coverage_mean": 0.5721,
+      "out_selective_oa_mean": 0.2633,
+      "out_selective_macro_f1_mean": 0.1767
+    },
+    {
+      "model": "geoshiftnet_no_temporal",
+      "family": "geoshiftnet",
+      "in_oa_mean": 0.7392,
+      "in_macro_f1_mean": 0.5718,
+      "out_oa_mean": 0.255,
+      "out_oa_std": 0.0277,
+      "out_macro_f1_mean": 0.1779,
+      "out_macro_f1_std": 0.0093,
+      "out_ece_mean": 0.4383,
+      "out_brier_mean": 1.0692,
+      "out_nll_mean": 2.2656,
+      "train_seconds_mean": 25.63,
+      "out_coverage_mean": 0.4868,
+      "out_selective_oa_mean": 0.2652,
+      "out_selective_macro_f1_mean": 0.1702
+    },
+    {
+      "model": "geoshiftnet_class_mmd",
+      "family": "geoshiftnet",
+      "in_oa_mean": 0.7506,
+      "in_macro_f1_mean": 0.5814,
+      "out_oa_mean": 0.2868,
+      "out_oa_std": 0.0177,
+      "out_macro_f1_mean": 0.1889,
+      "out_macro_f1_std": 0.0111,
+      "out_ece_mean": 0.4348,
+      "out_brier_mean": 1.0253,
+      "out_nll_mean": 2.0846,
+      "train_seconds_mean": 59.89,
+      "out_coverage_mean": 0.578,
+      "out_selective_oa_mean": 0.2536,
+      "out_selective_macro_f1_mean": 0.1566
+    },
+    {
+      "model": "geoshiftnet_full_coral",
+      "family": "geoshiftnet",
+      "in_oa_mean": 0.7491,
+      "in_macro_f1_mean": 0.5791,
+      "out_oa_mean": 0.2662,
+      "out_oa_std": 0.0191,
+      "out_macro_f1_mean": 0.1854,
+      "out_macro_f1_std": 0.0141,
+      "out_ece_mean": 0.4718,
+      "out_brier_mean": 1.0852,
+      "out_nll_mean": 2.2232,
+      "train_seconds_mean": 58.56,
+      "out_coverage_mean": 0.6079,
+      "out_selective_oa_mean": 0.2509,
+      "out_selective_macro_f1_mean": 0.1734
+    }
+  ],
+  "per_seed_runs": [
+    {
+      "seed": 42,
+      "models": [
+        {
+          "model": "random_forest",
+          "family": "classical",
+          "in_oa": 0.7765,
+          "in_macro_f1": 0.6732,
+          "out_oa": 0.2,
+          "out_macro_f1": 0.1526,
+          "out_ece": 0.419301,
+          "out_brier": 1.017092,
+          "out_nll": 4.531177,
+          "train_seconds": 51.5544,
+          "infer_seconds": 1.8517
+        },
+        {
+          "model": "xgboost",
+          "family": "classical",
+          "in_oa": 0.8025,
+          "in_macro_f1": 0.6804,
+          "out_oa": 0.2541,
+          "out_macro_f1": 0.1867,
+          "out_ece": 0.452575,
+          "out_brier": 1.081131,
+          "out_nll": 2.578462,
+          "train_seconds": 8.4508,
+          "infer_seconds": 1.2774
+        },
+        {
+          "model": "lightgbm",
+          "family": "classical",
+          "in_oa": 0.7348,
+          "in_macro_f1": 0.546,
+          "out_oa": 0.245,
+          "out_macro_f1": 0.1853,
+          "out_ece": 0.749398,
+          "out_brier": 1.502538,
+          "out_nll": 20.274545,
+          "train_seconds": 5.6733,
+          "infer_seconds": 6.7327
+        },
+        {
+          "model": "unet",
+          "family": "deep_learning",
+          "in_oa": 0.7853,
+          "in_macro_f1": 0.6296,
+          "out_oa": 0.244,
+          "out_macro_f1": 0.1596,
+          "out_ece": 0.362191,
+          "out_brier": 0.924418,
+          "out_nll": 1.795137,
+          "train_seconds": 7.0186,
+          "infer_seconds": 0.206
+        },
+        {
+          "model": "siamese_unet",
+          "family": "deep_learning",
+          "in_oa": 0.7619,
+          "in_macro_f1": 0.5875,
+          "out_oa": 0.3739,
+          "out_macro_f1": 0.2339,
+          "out_ece": 0.140381,
+          "out_brier": 0.782886,
+          "out_nll": 1.56383,
+          "train_seconds": 9.7653,
+          "infer_seconds": 0.3562
+        },
+        {
+          "model": "temporal_transformer",
+          "family": "deep_learning",
+          "in_oa": 0.7438,
+          "in_macro_f1": 0.5765,
+          "out_oa": 0.2397,
+          "out_macro_f1": 0.1614,
+          "out_ece": 0.521516,
+          "out_brier": 1.154657,
+          "out_nll": 2.521404,
+          "train_seconds": 28.6799,
+          "infer_seconds": 0.395
+        },
+        {
+          "model": "geoshiftnet_no_da",
+          "family": "geoshiftnet",
+          "in_oa": 0.7459,
+          "in_macro_f1": 0.5814,
+          "in_coverage": 0.8542,
+          "out_oa": 0.2079,
+          "out_macro_f1": 0.1626,
+          "out_selective_oa": 0.2372,
+          "out_selective_macro_f1": 0.1602,
+          "out_coverage": 0.5975,
+          "out_ece": 0.543972,
+          "out_brier": 1.141779,
+          "out_nll": 2.367947,
+          "calibrated_temperature": 0.9044,
+          "calibrated_u_thresh": 0.511,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 36.3479
+        },
+        {
+          "model": "geoshiftnet_no_temporal",
+          "family": "geoshiftnet",
+          "in_oa": 0.7158,
+          "in_macro_f1": 0.5582,
+          "in_coverage": 0.7946,
+          "out_oa": 0.2243,
+          "out_macro_f1": 0.1681,
+          "out_selective_oa": 0.2535,
+          "out_selective_macro_f1": 0.1633,
+          "out_coverage": 0.4845,
+          "out_ece": 0.478525,
+          "out_brier": 1.099775,
+          "out_nll": 2.222215,
+          "calibrated_temperature": 0.9911,
+          "calibrated_u_thresh": 0.5056,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 25.7538
+        },
+        {
+          "model": "geoshiftnet_class_mmd",
+          "family": "geoshiftnet",
+          "in_oa": 0.7446,
+          "in_macro_f1": 0.5767,
+          "in_coverage": 0.8071,
+          "out_oa": 0.284,
+          "out_macro_f1": 0.195,
+          "out_selective_oa": 0.2619,
+          "out_selective_macro_f1": 0.1743,
+          "out_coverage": 0.5349,
+          "out_ece": 0.437257,
+          "out_brier": 1.05107,
+          "out_nll": 2.133063,
+          "calibrated_temperature": 0.8451,
+          "calibrated_u_thresh": 0.4776,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 58.0521
+        },
+        {
+          "model": "geoshiftnet_full_coral",
+          "family": "geoshiftnet",
+          "in_oa": 0.7303,
+          "in_macro_f1": 0.5653,
+          "in_coverage": 0.8171,
+          "out_oa": 0.2673,
+          "out_macro_f1": 0.1816,
+          "out_selective_oa": 0.2694,
+          "out_selective_macro_f1": 0.1809,
+          "out_coverage": 0.5954,
+          "out_ece": 0.456613,
+          "out_brier": 1.055228,
+          "out_nll": 2.074891,
+          "calibrated_temperature": 0.8566,
+          "calibrated_u_thresh": 0.5011,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 57.2646
+        }
+      ]
+    },
+    {
+      "seed": 43,
+      "models": [
+        {
+          "model": "random_forest",
+          "family": "classical",
+          "in_oa": 0.7787,
+          "in_macro_f1": 0.676,
+          "out_oa": 0.2099,
+          "out_macro_f1": 0.155,
+          "out_ece": 0.400666,
+          "out_brier": 1.004931,
+          "out_nll": 4.891615,
+          "train_seconds": 52.9196,
+          "infer_seconds": 1.9233
+        },
+        {
+          "model": "xgboost",
+          "family": "classical",
+          "in_oa": 0.7998,
+          "in_macro_f1": 0.6913,
+          "out_oa": 0.2661,
+          "out_macro_f1": 0.1836,
+          "out_ece": 0.43032,
+          "out_brier": 1.068612,
+          "out_nll": 2.602919,
+          "train_seconds": 8.3426,
+          "infer_seconds": 1.224
+        },
+        {
+          "model": "lightgbm",
+          "family": "classical",
+          "in_oa": 0.7482,
+          "in_macro_f1": 0.6107,
+          "out_oa": 0.1852,
+          "out_macro_f1": 0.1403,
+          "out_ece": 0.793545,
+          "out_brier": 1.595363,
+          "out_nll": 20.624487,
+          "train_seconds": 5.7584,
+          "infer_seconds": 6.9679
+        },
+        {
+          "model": "unet",
+          "family": "deep_learning",
+          "in_oa": 0.7347,
+          "in_macro_f1": 0.5647,
+          "out_oa": 0.2769,
+          "out_macro_f1": 0.1779,
+          "out_ece": 0.36983,
+          "out_brier": 0.996286,
+          "out_nll": 2.038015,
+          "train_seconds": 6.4772,
+          "infer_seconds": 0.2233
+        },
+        {
+          "model": "siamese_unet",
+          "family": "deep_learning",
+          "in_oa": 0.7602,
+          "in_macro_f1": 0.58,
+          "out_oa": 0.3059,
+          "out_macro_f1": 0.1986,
+          "out_ece": 0.239021,
+          "out_brier": 0.890825,
+          "out_nll": 1.81217,
+          "train_seconds": 9.6974,
+          "infer_seconds": 0.3196
+        },
+        {
+          "model": "temporal_transformer",
+          "family": "deep_learning",
+          "in_oa": 0.7422,
+          "in_macro_f1": 0.5723,
+          "out_oa": 0.2201,
+          "out_macro_f1": 0.1469,
+          "out_ece": 0.569231,
+          "out_brier": 1.22154,
+          "out_nll": 2.618785,
+          "train_seconds": 29.2899,
+          "infer_seconds": 0.4136
+        },
+        {
+          "model": "geoshiftnet_no_da",
+          "family": "geoshiftnet",
+          "in_oa": 0.772,
+          "in_macro_f1": 0.5925,
+          "in_coverage": 0.829,
+          "out_oa": 0.2932,
+          "out_macro_f1": 0.196,
+          "out_selective_oa": 0.2957,
+          "out_selective_macro_f1": 0.1886,
+          "out_coverage": 0.4983,
+          "out_ece": 0.417439,
+          "out_brier": 1.006718,
+          "out_nll": 2.068762,
+          "calibrated_temperature": 0.922,
+          "calibrated_u_thresh": 0.4618,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 34.9199
+        },
+        {
+          "model": "geoshiftnet_no_temporal",
+          "family": "geoshiftnet",
+          "in_oa": 0.7495,
+          "in_macro_f1": 0.5745,
+          "in_coverage": 0.8214,
+          "out_oa": 0.2629,
+          "out_macro_f1": 0.179,
+          "out_selective_oa": 0.2609,
+          "out_selective_macro_f1": 0.1701,
+          "out_coverage": 0.4995,
+          "out_ece": 0.426198,
+          "out_brier": 1.055963,
+          "out_nll": 2.278724,
+          "calibrated_temperature": 0.9789,
+          "calibrated_u_thresh": 0.5143,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 25.1496
+        },
+        {
+          "model": "geoshiftnet_class_mmd",
+          "family": "geoshiftnet",
+          "in_oa": 0.7563,
+          "in_macro_f1": 0.5882,
+          "in_coverage": 0.817,
+          "out_oa": 0.2707,
+          "out_macro_f1": 0.1761,
+          "out_selective_oa": 0.257,
+          "out_selective_macro_f1": 0.1637,
+          "out_coverage": 0.6489,
+          "out_ece": 0.470055,
+          "out_brier": 1.048231,
+          "out_nll": 2.156964,
+          "calibrated_temperature": 0.9019,
+          "calibrated_u_thresh": 0.4737,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 58.9808
+        },
+        {
+          "model": "geoshiftnet_full_coral",
+          "family": "geoshiftnet",
+          "in_oa": 0.7512,
+          "in_macro_f1": 0.5837,
+          "in_coverage": 0.8267,
+          "out_oa": 0.2466,
+          "out_macro_f1": 0.1736,
+          "out_selective_oa": 0.2479,
+          "out_selective_macro_f1": 0.1662,
+          "out_coverage": 0.6476,
+          "out_ece": 0.50555,
+          "out_brier": 1.112351,
+          "out_nll": 2.34834,
+          "calibrated_temperature": 0.8998,
+          "calibrated_u_thresh": 0.4794,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 58.4367
+        }
+      ]
+    },
+    {
+      "seed": 44,
+      "models": [
+        {
+          "model": "random_forest",
+          "family": "classical",
+          "in_oa": 0.7737,
+          "in_macro_f1": 0.6717,
+          "out_oa": 0.2048,
+          "out_macro_f1": 0.1533,
+          "out_ece": 0.428541,
+          "out_brier": 1.044647,
+          "out_nll": 5.263666,
+          "train_seconds": 54.5302,
+          "infer_seconds": 1.9348
+        },
+        {
+          "model": "xgboost",
+          "family": "classical",
+          "in_oa": 0.8002,
+          "in_macro_f1": 0.6798,
+          "out_oa": 0.2721,
+          "out_macro_f1": 0.1924,
+          "out_ece": 0.4779,
+          "out_brier": 1.130715,
+          "out_nll": 2.818107,
+          "train_seconds": 8.7284,
+          "infer_seconds": 1.3056
+        },
+        {
+          "model": "lightgbm",
+          "family": "classical",
+          "in_oa": 0.767,
+          "in_macro_f1": 0.5848,
+          "out_oa": 0.2082,
+          "out_macro_f1": 0.1537,
+          "out_ece": 0.728885,
+          "out_brier": 1.482086,
+          "out_nll": 16.519415,
+          "train_seconds": 5.7673,
+          "infer_seconds": 6.9274
+        },
+        {
+          "model": "unet",
+          "family": "deep_learning",
+          "in_oa": 0.7844,
+          "in_macro_f1": 0.5876,
+          "out_oa": 0.1922,
+          "out_macro_f1": 0.1272,
+          "out_ece": 0.477356,
+          "out_brier": 1.123973,
+          "out_nll": 2.501204,
+          "train_seconds": 7.1378,
+          "infer_seconds": 0.2243
+        },
+        {
+          "model": "siamese_unet",
+          "family": "deep_learning",
+          "in_oa": 0.7164,
+          "in_macro_f1": 0.5508,
+          "out_oa": 0.3951,
+          "out_macro_f1": 0.2423,
+          "out_ece": 0.129804,
+          "out_brier": 0.751619,
+          "out_nll": 1.522825,
+          "train_seconds": 9.7422,
+          "infer_seconds": 0.3261
+        },
+        {
+          "model": "temporal_transformer",
+          "family": "deep_learning",
+          "in_oa": 0.7391,
+          "in_macro_f1": 0.573,
+          "out_oa": 0.2545,
+          "out_macro_f1": 0.1675,
+          "out_ece": 0.511605,
+          "out_brier": 1.159602,
+          "out_nll": 2.449947,
+          "train_seconds": 28.6199,
+          "infer_seconds": 0.3804
+        },
+        {
+          "model": "geoshiftnet_no_da",
+          "family": "geoshiftnet",
+          "in_oa": 0.7322,
+          "in_macro_f1": 0.5717,
+          "in_coverage": 0.7994,
+          "out_oa": 0.2626,
+          "out_macro_f1": 0.1931,
+          "out_selective_oa": 0.257,
+          "out_selective_macro_f1": 0.1812,
+          "out_coverage": 0.6205,
+          "out_ece": 0.45733,
+          "out_brier": 1.027759,
+          "out_nll": 1.92542,
+          "calibrated_temperature": 0.9014,
+          "calibrated_u_thresh": 0.5026,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 35.8311
+        },
+        {
+          "model": "geoshiftnet_no_temporal",
+          "family": "geoshiftnet",
+          "in_oa": 0.7523,
+          "in_macro_f1": 0.5828,
+          "in_coverage": 0.8314,
+          "out_oa": 0.2779,
+          "out_macro_f1": 0.1866,
+          "out_selective_oa": 0.2811,
+          "out_selective_macro_f1": 0.1773,
+          "out_coverage": 0.4765,
+          "out_ece": 0.410065,
+          "out_brier": 1.05175,
+          "out_nll": 2.295928,
+          "calibrated_temperature": 1.0051,
+          "calibrated_u_thresh": 0.5401,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 25.9913
+        },
+        {
+          "model": "geoshiftnet_class_mmd",
+          "family": "geoshiftnet",
+          "in_oa": 0.7509,
+          "in_macro_f1": 0.5792,
+          "in_coverage": 0.8108,
+          "out_oa": 0.3057,
+          "out_macro_f1": 0.1955,
+          "out_selective_oa": 0.242,
+          "out_selective_macro_f1": 0.1317,
+          "out_coverage": 0.5502,
+          "out_ece": 0.397017,
+          "out_brier": 0.976555,
+          "out_nll": 1.963903,
+          "calibrated_temperature": 0.9122,
+          "calibrated_u_thresh": 0.5037,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 62.6456
+        },
+        {
+          "model": "geoshiftnet_full_coral",
+          "family": "geoshiftnet",
+          "in_oa": 0.7657,
+          "in_macro_f1": 0.5882,
+          "in_coverage": 0.8046,
+          "out_oa": 0.2847,
+          "out_macro_f1": 0.201,
+          "out_selective_oa": 0.2353,
+          "out_selective_macro_f1": 0.173,
+          "out_coverage": 0.5807,
+          "out_ece": 0.453367,
+          "out_brier": 1.088157,
+          "out_nll": 2.246423,
+          "calibrated_temperature": 0.8427,
+          "calibrated_u_thresh": 0.4929,
+          "calibrated_aoa_thresh": 0.5,
+          "train_seconds": 59.9689
+        }
+      ]
+    }
+  ],
+  "seed42_diagnostics": {
+    "out_report_all": {
+      "overall_accuracy": 0.2673,
+      "balanced_accuracy": 0.2209,
+      "macro_f1": 0.1816,
+      "weighted_f1": 0.3092,
+      "mean_iou": 0.1117,
+      "ece": 0.456613,
+      "brier_score": 1.055228,
+      "nll": 2.074891,
+      "support": {
+        "Vegetation": 10490,
+        "Water": 15257,
+        "Built-up": 907,
+        "Bare soil / sediment": 4813,
+        "Cropland": 34034,
+        "Wetland": 35
+      },
+      "per_class": {
+        "Vegetation": {
+          "precision": 0.2146,
+          "recall": 0.6302,
+          "f1": 0.3202,
+          "iou": 0.1906,
+          "support": 10490
+        },
+        "Water": {
+          "precision": 0.9423,
+          "recall": 0.3092,
+          "f1": 0.4657,
+          "iou": 0.3035,
+          "support": 15257
+        },
+        "Built-up": {
+          "precision": 0.0086,
+          "recall": 0.2095,
+          "f1": 0.0166,
+          "iou": 0.0083,
+          "support": 907
+        },
+        "Bare soil / sediment": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "iou": 0.0,
+          "support": 4813
+        },
+        "Cropland": {
+          "precision": 0.7809,
+          "recall": 0.1762,
+          "f1": 0.2875,
+          "iou": 0.1679,
+          "support": 34034
+        },
+        "Wetland": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "iou": 0.0,
+          "support": 35
+        }
+      },
+      "confusion_matrix": [
+        [
+          6611,
+          86,
+          2378,
+          0,
+          1415,
+          0
+        ],
+        [
+          354,
+          4718,
+          10003,
+          0,
+          182,
+          0
+        ],
+        [
+          707,
+          0,
+          190,
+          0,
+          10,
+          0
+        ],
+        [
+          129,
+          78,
+          4531,
+          0,
+          75,
+          0
+        ],
+        [
+          22970,
+          123,
+          4945,
+          0,
+          5996,
+          0
+        ],
+        [
+          33,
+          2,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "num_valid_pixels": 65536
+    },
+    "out_report_selective": {
+      "overall_accuracy": 0.2694,
+      "balanced_accuracy": 0.2334,
+      "macro_f1": 0.1809,
+      "weighted_f1": 0.2997,
+      "mean_iou": 0.111,
+      "ece": 0.570396,
+      "brier_score": 1.198105,
+      "nll": 2.394208,
+      "support": {
+        "Vegetation": 6358,
+        "Water": 10790,
+        "Built-up": 402,
+        "Bare soil / sediment": 3942,
+        "Cropland": 17498,
+        "Wetland": 27
+      },
+      "per_class": {
+        "Vegetation": {
+          "precision": 0.251,
+          "recall": 0.7337,
+          "f1": 0.3741,
+          "iou": 0.2301,
+          "support": 6358
+        },
+        "Water": {
+          "precision": 0.9907,
+          "recall": 0.2776,
+          "f1": 0.4336,
+          "iou": 0.2769,
+          "support": 10790
+        },
+        "Built-up": {
+          "precision": 0.0066,
+          "recall": 0.2313,
+          "f1": 0.0129,
+          "iou": 0.0065,
+          "support": 402
+        },
+        "Bare soil / sediment": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "iou": 0.0,
+          "support": 3942
+        },
+        "Cropland": {
+          "precision": 0.8236,
+          "recall": 0.1577,
+          "f1": 0.2647,
+          "iou": 0.1525,
+          "support": 17498
+        },
+        "Wetland": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "iou": 0.0,
+          "support": 27
+        }
+      },
+      "confusion_matrix": [
+        [
+          4665,
+          4,
+          1151,
+          0,
+          538,
+          0
+        ],
+        [
+          31,
+          2995,
+          7733,
+          0,
+          31,
+          0
+        ],
+        [
+          304,
+          0,
+          93,
+          0,
+          5,
+          0
+        ],
+        [
+          5,
+          9,
+          3911,
+          0,
+          17,
+          0
+        ],
+        [
+          13550,
+          15,
+          1174,
+          0,
+          2759,
+          0
+        ],
+        [
+          27,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "num_valid_pixels": 39017
+    },
+    "in_selective_summary": {
+      "coverage_rate": 0.8171,
+      "abstention_rate": 0.1829,
+      "status_breakdown_pct": {
+        "ACCEPTED": 81.71,
+        "LOW_CONFIDENCE_REQUIRES_REVIEW": 17.69,
+        "GEOGRAPHIC_SHIFT_DETECTED": 0.29,
+        "INSUFFICIENT_EVIDENCE_BOTH_GATES_FAILED": 0.31,
+        "INVALID_OR_MASKED_OBSERVATION": 0.0
+      }
+    },
+    "out_selective_summary": {
+      "coverage_rate": 0.5954,
+      "abstention_rate": 0.4046,
+      "status_breakdown_pct": {
+        "ACCEPTED": 59.54,
+        "LOW_CONFIDENCE_REQUIRES_REVIEW": 20.16,
+        "GEOGRAPHIC_SHIFT_DETECTED": 4.9,
+        "INSUFFICIENT_EVIDENCE_BOTH_GATES_FAILED": 15.41,
+        "INVALID_OR_MASKED_OBSERVATION": 0.0
+      }
+    },
+    "di_quantiles_in_domain": [
+      0.1134,
+      0.1761,
+      0.2862,
+      0.4523
+    ],
+    "di_quantiles_out_domain": [
+      0.241,
+      0.3884,
+      0.5563,
+      0.7077
+    ],
+    "risk_coverage_uncertainty_only": [
+      {
+        "coverage": 0.2,
+        "selective_accuracy": 0.0866,
+        "risk": 0.9134
+      },
+      {
+        "coverage": 0.3,
+        "selective_accuracy": 0.1235,
+        "risk": 0.8765
+      },
+      {
+        "coverage": 0.4,
+        "selective_accuracy": 0.1498,
+        "risk": 0.8502
+      },
+      {
+        "coverage": 0.5,
+        "selective_accuracy": 0.2122,
+        "risk": 0.7878
+      },
+      {
+        "coverage": 0.6,
+        "selective_accuracy": 0.2542,
+        "risk": 0.7458
+      },
+      {
+        "coverage": 0.7,
+        "selective_accuracy": 0.2742,
+        "risk": 0.7258
+      },
+      {
+        "coverage": 0.8,
+        "selective_accuracy": 0.2771,
+        "risk": 0.7229
+      },
+      {
+        "coverage": 0.9,
+        "selective_accuracy": 0.2714,
+        "risk": 0.7286
+      },
+      {
+        "coverage": 1.0,
+        "selective_accuracy": 0.2673,
+        "risk": 0.7327
+      }
+    ],
+    "risk_coverage_applicability_only": [
+      {
+        "coverage": 0.2,
+        "selective_accuracy": 0.3569,
+        "risk": 0.6431
+      },
+      {
+        "coverage": 0.3,
+        "selective_accuracy": 0.3265,
+        "risk": 0.6735
+      },
+      {
+        "coverage": 0.4,
+        "selective_accuracy": 0.3136,
+        "risk": 0.6864
+      },
+      {
+        "coverage": 0.5,
+        "selective_accuracy": 0.3019,
+        "risk": 0.6981
+      },
+      {
+        "coverage": 0.6,
+        "selective_accuracy": 0.2924,
+        "risk": 0.7076
+      },
+      {
+        "coverage": 0.7,
+        "selective_accuracy": 0.2869,
+        "risk": 0.7131
+      },
+      {
+        "coverage": 0.8,
+        "selective_accuracy": 0.2805,
+        "risk": 0.7195
+      },
+      {
+        "coverage": 0.9,
+        "selective_accuracy": 0.2724,
+        "risk": 0.7276
+      },
+      {
+        "coverage": 1.0,
+        "selective_accuracy": 0.2673,
+        "risk": 0.7327
+      }
+    ],
+    "risk_coverage_dual_gate": [
+      {
+        "coverage": 0.2,
+        "selective_accuracy": 0.126,
+        "risk": 0.874
+      },
+      {
+        "coverage": 0.3,
+        "selective_accuracy": 0.1757,
+        "risk": 0.8243
+      },
+      {
+        "coverage": 0.4,
+        "selective_accuracy": 0.2395,
+        "risk": 0.7605
+      },
+      {
+        "coverage": 0.5,
+        "selective_accuracy": 0.2708,
+        "risk": 0.7292
+      },
+      {
+        "coverage": 0.6,
+        "selective_accuracy": 0.283,
+        "risk": 0.717
+      },
+      {
+        "coverage": 0.7,
+        "selective_accuracy": 0.2834,
+        "risk": 0.7166
+      },
+      {
+        "coverage": 0.8,
+        "selective_accuracy": 0.2772,
+        "risk": 0.7228
+      },
+      {
+        "coverage": 0.9,
+        "selective_accuracy": 0.2699,
+        "risk": 0.7301
+      },
+      {
+        "coverage": 1.0,
+        "selective_accuracy": 0.2673,
+        "risk": 0.7327
+      }
+    ],
+    "aurc": {
+      "uncertainty_only": 0.782581,
+      "applicability_only": 0.701712,
+      "dual_gate": 0.750481
+    },
+    "bootstrap_ci_out": {
+      "bootstrap_units": 64,
+      "n_boot": 150,
+      "confidence_level": 0.95,
+      "overall_accuracy_ci": [
+        0.218,
+        0.3128
+      ],
+      "macro_f1_ci": [
+        0.1442,
+        0.2088
+      ]
+    },
+    "drift_analysis": {
+      "shift_detected": true,
+      "severity": "SEVERE",
+      "psi_max": 1.947125,
+      "psi_mean": 0.678502,
+      "mmd_score": 0.19827,
+      "aoa_out_of_domain_pct": 40.46,
+      "affected_features": [
+        "feature_0",
+        "feature_2",
+        "feature_3",
+        "feature_4",
+        "feature_5",
+        "feature_6",
+        "feature_7",
+        "feature_8",
+        "feature_9",
+        "feature_10",
+        "feature_11",
+        "feature_12",
+        "feature_13",
+        "feature_14",
+        "feature_15",
+        "feature_16",
+        "feature_17",
+        "feature_18",
+        "feature_19",
+        "feature_20",
+        "feature_21",
+        "feature_22",
+        "feature_23",
+        "feature_24",
+        "feature_26",
+        "feature_27",
+        "feature_28",
+        "feature_29",
+        "feature_30"
+      ],
+      "suggested_action": "Geographic or temporal covariate shift detected; abstain on out-of-AOA pixels and collect local reference samples.",
+      "calibrated_thresholds": {
+        "psi_threshold": 0.25,
+        "mmd_threshold": 0.15,
+        "aoa_ood_threshold_pct": 20.0
+      }
+    },
+    "validation_gate": {
+      "status": "GEOGRAPHIC_SHIFT_DETECTED",
+      "passed": false,
+      "reasons": [
+        "Geographic distribution shift exceeded calibrated drift/AOA threshold."
+      ],
+      "metrics_all": {
+        "overall_accuracy": 0.2673,
+        "balanced_accuracy": 0.2209,
+        "macro_f1": 0.1816,
+        "weighted_f1": 0.3092,
+        "mean_iou": 0.1117,
+        "ece": 0.456613,
+        "brier_score": 1.055228,
+        "nll": 2.074891,
+        "support": {
+          "Vegetation": 10490,
+          "Water": 15257,
+          "Built-up": 907,
+          "Bare soil / sediment": 4813,
+          "Cropland": 34034,
+          "Wetland": 35
+        },
+        "per_class": {
+          "Vegetation": {
+            "precision": 0.2146,
+            "recall": 0.6302,
+            "f1": 0.3202,
+            "iou": 0.1906,
+            "support": 10490
+          },
+          "Water": {
+            "precision": 0.9423,
+            "recall": 0.3092,
+            "f1": 0.4657,
+            "iou": 0.3035,
+            "support": 15257
+          },
+          "Built-up": {
+            "precision": 0.0086,
+            "recall": 0.2095,
+            "f1": 0.0166,
+            "iou": 0.0083,
+            "support": 907
+          },
+          "Bare soil / sediment": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 4813
+          },
+          "Cropland": {
+            "precision": 0.7809,
+            "recall": 0.1762,
+            "f1": 0.2875,
+            "iou": 0.1679,
+            "support": 34034
+          },
+          "Wetland": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 35
+          }
+        },
+        "confusion_matrix": [
+          [
+            6611,
+            86,
+            2378,
+            0,
+            1415,
+            0
+          ],
+          [
+            354,
+            4718,
+            10003,
+            0,
+            182,
+            0
+          ],
+          [
+            707,
+            0,
+            190,
+            0,
+            10,
+            0
+          ],
+          [
+            129,
+            78,
+            4531,
+            0,
+            75,
+            0
+          ],
+          [
+            22970,
+            123,
+            4945,
+            0,
+            5996,
+            0
+          ],
+          [
+            33,
+            2,
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "num_valid_pixels": 65536
+      },
+      "metrics_selective": {
+        "overall_accuracy": 0.2694,
+        "balanced_accuracy": 0.2334,
+        "macro_f1": 0.1809,
+        "weighted_f1": 0.2997,
+        "mean_iou": 0.111,
+        "ece": 0.570396,
+        "brier_score": 1.198105,
+        "nll": 2.394208,
+        "support": {
+          "Vegetation": 6358,
+          "Water": 10790,
+          "Built-up": 402,
+          "Bare soil / sediment": 3942,
+          "Cropland": 17498,
+          "Wetland": 27
+        },
+        "per_class": {
+          "Vegetation": {
+            "precision": 0.251,
+            "recall": 0.7337,
+            "f1": 0.3741,
+            "iou": 0.2301,
+            "support": 6358
+          },
+          "Water": {
+            "precision": 0.9907,
+            "recall": 0.2776,
+            "f1": 0.4336,
+            "iou": 0.2769,
+            "support": 10790
+          },
+          "Built-up": {
+            "precision": 0.0066,
+            "recall": 0.2313,
+            "f1": 0.0129,
+            "iou": 0.0065,
+            "support": 402
+          },
+          "Bare soil / sediment": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 3942
+          },
+          "Cropland": {
+            "precision": 0.8236,
+            "recall": 0.1577,
+            "f1": 0.2647,
+            "iou": 0.1525,
+            "support": 17498
+          },
+          "Wetland": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 27
+          }
+        },
+        "confusion_matrix": [
+          [
+            4665,
+            4,
+            1151,
+            0,
+            538,
+            0
+          ],
+          [
+            31,
+            2995,
+            7733,
+            0,
+            31,
+            0
+          ],
+          [
+            304,
+            0,
+            93,
+            0,
+            5,
+            0
+          ],
+          [
+            5,
+            9,
+            3911,
+            0,
+            17,
+            0
+          ],
+          [
+            13550,
+            15,
+            1174,
+            0,
+            2759,
+            0
+          ],
+          [
+            27,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "num_valid_pixels": 39017
+      },
+      "bootstrap_ci": {
+        "bootstrap_units": 64,
+        "n_boot": 100,
+        "confidence_level": 0.95,
+        "overall_accuracy_ci": [
+          0.2232,
+          0.3139
+        ],
+        "macro_f1_ci": [
+          0.1495,
+          0.2071
+        ]
+      },
+      "gate_criteria": {
+        "target_overall_accuracy": 0.95,
+        "target_macro_f1": 0.95,
+        "min_class_f1": 0.7,
+        "max_ece": 0.12,
+        "min_total_valid_pixels": 500,
+        "min_samples_per_present_class": 20,
+        "min_valid_overlap_pct": 50.0,
+        "max_shift_abstention_pct": 25.0,
+        "require_real_satellite_data": true,
+        "require_independent_split": true
+      },
+      "degradation_summary": {
+        "in_domain_macro_f1": 0.5653,
+        "out_of_domain_macro_f1": 0.1816,
+        "macro_f1_drop": 0.3837
+      }
+    },
+    "change_eval_2020_to_2021": {
+      "aoi_area_km2": 54.4863,
+      "predicted_dual_gate": {
+        "valid_overlap_pct": 100.0,
+        "accepted_overlap_pct": 34.84,
+        "pixel_area_km2": 0.000831,
+        "transition_matrix_pixels": [
+          [
+            7625,
+            0,
+            18,
+            0,
+            58,
+            0
+          ],
+          [
+            0,
+            866,
+            154,
+            0,
+            0,
+            0
+          ],
+          [
+            3304,
+            614,
+            9248,
+            0,
+            735,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            15,
+            0,
+            0,
+            0,
+            195,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "transition_matrix_km2": [
+          [
+            6.3394,
+            0.0,
+            0.015,
+            0.0,
+            0.0482,
+            0.0
+          ],
+          [
+            0.0,
+            0.72,
+            0.128,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            2.7469,
+            0.5105,
+            7.6887,
+            0.0,
+            0.6111,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0125,
+            0.0,
+            0.0,
+            0.0,
+            0.1621,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        "notable_transitions": [
+          {
+            "from": "Built-up",
+            "to": "Vegetation",
+            "pixels": 3304,
+            "area_km2": 2.7469,
+            "pct_of_accepted_overlap": 14.47
+          },
+          {
+            "from": "Built-up",
+            "to": "Cropland",
+            "pixels": 735,
+            "area_km2": 0.6111,
+            "pct_of_accepted_overlap": 3.22
+          },
+          {
+            "from": "Built-up",
+            "to": "Water",
+            "pixels": 614,
+            "area_km2": 0.5105,
+            "pct_of_accepted_overlap": 2.69
+          },
+          {
+            "from": "Water",
+            "to": "Built-up",
+            "pixels": 154,
+            "area_km2": 0.128,
+            "pct_of_accepted_overlap": 0.67
+          },
+          {
+            "from": "Vegetation",
+            "to": "Cropland",
+            "pixels": 58,
+            "area_km2": 0.0482,
+            "pct_of_accepted_overlap": 0.25
+          },
+          {
+            "from": "Vegetation",
+            "to": "Built-up",
+            "pixels": 18,
+            "area_km2": 0.015,
+            "pct_of_accepted_overlap": 0.08
+          },
+          {
+            "from": "Cropland",
+            "to": "Vegetation",
+            "pixels": 15,
+            "area_km2": 0.0125,
+            "pct_of_accepted_overlap": 0.07
+          }
+        ],
+        "reliability_breakdown_pct": {
+          "accepted_transition_or_stable_pct": 34.84,
+          "low_confidence_abstained_pct": 55.53,
+          "geographic_shifted_abstained_pct": 9.63,
+          "invalid_or_cloud_masked_pct": 0.0
+        },
+        "changed_accepted_pct": 21.45,
+        "changed_accepted_km2": 4.0722,
+        "limitations": "Transitions are computed strictly across valid, unmasked pixels that passed BOTH Gate 1 (Uncertainty) and Gate 2 (AOA Applicability). Seasonal hydrology or sediment exposure can induce valid spectral class transitions without confirmed anthropogenic construction."
+      },
+      "reference_worldcover_v100_to_v200": {
+        "valid_overlap_pct": 100.0,
+        "accepted_overlap_pct": 100.0,
+        "pixel_area_km2": 0.000831,
+        "transition_matrix_pixels": [
+          [
+            3762,
+            138,
+            195,
+            43,
+            154,
+            3
+          ],
+          [
+            2394,
+            13331,
+            0,
+            2921,
+            4008,
+            1
+          ],
+          [
+            62,
+            0,
+            379,
+            0,
+            27,
+            0
+          ],
+          [
+            1923,
+            1274,
+            296,
+            1721,
+            1091,
+            0
+          ],
+          [
+            2349,
+            514,
+            37,
+            128,
+            28752,
+            29
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            2,
+            2
+          ]
+        ],
+        "transition_matrix_km2": [
+          [
+            3.1277,
+            0.1147,
+            0.1621,
+            0.0357,
+            0.128,
+            0.0025
+          ],
+          [
+            1.9904,
+            11.0833,
+            0.0,
+            2.4285,
+            3.3322,
+            0.0008
+          ],
+          [
+            0.0515,
+            0.0,
+            0.3151,
+            0.0,
+            0.0224,
+            0.0
+          ],
+          [
+            1.5988,
+            1.0592,
+            0.2461,
+            1.4308,
+            0.9071,
+            0.0
+          ],
+          [
+            1.9529,
+            0.4273,
+            0.0308,
+            0.1064,
+            23.9043,
+            0.0241
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0017,
+            0.0017
+          ]
+        ],
+        "notable_transitions": [
+          {
+            "from": "Water",
+            "to": "Cropland",
+            "pixels": 4008,
+            "area_km2": 3.3322,
+            "pct_of_accepted_overlap": 6.12
+          },
+          {
+            "from": "Water",
+            "to": "Bare soil / sediment",
+            "pixels": 2921,
+            "area_km2": 2.4285,
+            "pct_of_accepted_overlap": 4.46
+          },
+          {
+            "from": "Water",
+            "to": "Vegetation",
+            "pixels": 2394,
+            "area_km2": 1.9904,
+            "pct_of_accepted_overlap": 3.65
+          },
+          {
+            "from": "Cropland",
+            "to": "Vegetation",
+            "pixels": 2349,
+            "area_km2": 1.9529,
+            "pct_of_accepted_overlap": 3.58
+          },
+          {
+            "from": "Bare soil / sediment",
+            "to": "Vegetation",
+            "pixels": 1923,
+            "area_km2": 1.5988,
+            "pct_of_accepted_overlap": 2.93
+          },
+          {
+            "from": "Bare soil / sediment",
+            "to": "Water",
+            "pixels": 1274,
+            "area_km2": 1.0592,
+            "pct_of_accepted_overlap": 1.94
+          },
+          {
+            "from": "Bare soil / sediment",
+            "to": "Cropland",
+            "pixels": 1091,
+            "area_km2": 0.9071,
+            "pct_of_accepted_overlap": 1.66
+          },
+          {
+            "from": "Cropland",
+            "to": "Water",
+            "pixels": 514,
+            "area_km2": 0.4273,
+            "pct_of_accepted_overlap": 0.78
+          },
+          {
+            "from": "Bare soil / sediment",
+            "to": "Built-up",
+            "pixels": 296,
+            "area_km2": 0.2461,
+            "pct_of_accepted_overlap": 0.45
+          },
+          {
+            "from": "Vegetation",
+            "to": "Built-up",
+            "pixels": 195,
+            "area_km2": 0.1621,
+            "pct_of_accepted_overlap": 0.3
+          },
+          {
+            "from": "Vegetation",
+            "to": "Cropland",
+            "pixels": 154,
+            "area_km2": 0.128,
+            "pct_of_accepted_overlap": 0.23
+          },
+          {
+            "from": "Vegetation",
+            "to": "Water",
+            "pixels": 138,
+            "area_km2": 0.1147,
+            "pct_of_accepted_overlap": 0.21
+          },
+          {
+            "from": "Cropland",
+            "to": "Bare soil / sediment",
+            "pixels": 128,
+            "area_km2": 0.1064,
+            "pct_of_accepted_overlap": 0.2
+          },
+          {
+            "from": "Built-up",
+            "to": "Vegetation",
+            "pixels": 62,
+            "area_km2": 0.0515,
+            "pct_of_accepted_overlap": 0.09
+          },
+          {
+            "from": "Vegetation",
+            "to": "Bare soil / sediment",
+            "pixels": 43,
+            "area_km2": 0.0357,
+            "pct_of_accepted_overlap": 0.07
+          }
+        ],
+        "reliability_breakdown_pct": {
+          "accepted_transition_or_stable_pct": 100.0,
+          "low_confidence_abstained_pct": 0.0,
+          "geographic_shifted_abstained_pct": 0.0,
+          "invalid_or_cloud_masked_pct": 0.0
+        },
+        "changed_accepted_pct": 26.84,
+        "changed_accepted_km2": 14.6234,
+        "limitations": "Transitions are computed strictly across valid, unmasked pixels that passed BOTH Gate 1 (Uncertainty) and Gate 2 (AOA Applicability). Seasonal hydrology or sediment exposure can induce valid spectral class transitions without confirmed anthropogenic construction."
+      },
+      "accepted_binary_change_confusion": {
+        "accepted_pixels": 22832,
+        "true_changed_detected": 1302,
+        "false_change_detected": 3596,
+        "missed_change": 4454,
+        "true_stable": 13480
+      },
+      "reference_caveat": "ESA WorldCover v100 (2020) and v200 (2021) differ in algorithm version as well as real surface change; disagreements measure consistency vs WorldCover products rather than field-surveyed ground truth."
+    },
+    "lightgbm_out_report": {
+      "oa": 0.245,
+      "macro_f1": 0.1853,
+      "ece": 0.749398,
+      "brier": 1.502538,
+      "nll": 20.274545,
+      "per_class": {
+        "Vegetation": {
+          "precision": 0.2172,
+          "recall": 0.3894,
+          "f1": 0.2789,
+          "iou": 0.162,
+          "support": 10490
+        },
+        "Water": {
+          "precision": 0.6459,
+          "recall": 0.1905,
+          "f1": 0.2943,
+          "iou": 0.1725,
+          "support": 15257
+        },
+        "Built-up": {
+          "precision": 0.0205,
+          "recall": 0.6814,
+          "f1": 0.0397,
+          "iou": 0.0203,
+          "support": 907
+        },
+        "Bare soil / sediment": {
+          "precision": 0.2551,
+          "recall": 0.0939,
+          "f1": 0.1373,
+          "iou": 0.0737,
+          "support": 4813
+        },
+        "Cropland": {
+          "precision": 0.7867,
+          "recall": 0.2349,
+          "f1": 0.3618,
+          "iou": 0.2208,
+          "support": 34034
+        },
+        "Wetland": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "iou": 0.0,
+          "support": 35
+        }
+      },
+      "change_2020_to_2021": {
+        "valid_overlap_pct": 100.0,
+        "accepted_overlap_pct": 100.0,
+        "pixel_area_km2": 0.000831,
+        "transition_matrix_pixels": [
+          [
+            7705,
+            408,
+            4049,
+            75,
+            2536,
+            24
+          ],
+          [
+            1737,
+            902,
+            1213,
+            32,
+            351,
+            0
+          ],
+          [
+            6945,
+            2858,
+            21439,
+            1473,
+            5538,
+            61
+          ],
+          [
+            416,
+            65,
+            2021,
+            167,
+            211,
+            5
+          ],
+          [
+            2000,
+            268,
+            1450,
+            24,
+            1525,
+            1
+          ],
+          [
+            4,
+            0,
+            31,
+            1,
+            1,
+            0
+          ]
+        ],
+        "transition_matrix_km2": [
+          [
+            6.4059,
+            0.3392,
+            3.3663,
+            0.0624,
+            2.1084,
+            0.02
+          ],
+          [
+            1.4441,
+            0.7499,
+            1.0085,
+            0.0266,
+            0.2918,
+            0.0
+          ],
+          [
+            5.774,
+            2.3761,
+            17.8243,
+            1.2246,
+            4.6043,
+            0.0507
+          ],
+          [
+            0.3459,
+            0.054,
+            1.6802,
+            0.1388,
+            0.1754,
+            0.0042
+          ],
+          [
+            1.6628,
+            0.2228,
+            1.2055,
+            0.02,
+            1.2679,
+            0.0008
+          ],
+          [
+            0.0033,
+            0.0,
+            0.0258,
+            0.0008,
+            0.0008,
+            0.0
+          ]
+        ],
+        "notable_transitions": [
+          {
+            "from": "Built-up",
+            "to": "Vegetation",
+            "pixels": 6945,
+            "area_km2": 5.774,
+            "pct_of_accepted_overlap": 10.6
+          },
+          {
+            "from": "Built-up",
+            "to": "Cropland",
+            "pixels": 5538,
+            "area_km2": 4.6043,
+            "pct_of_accepted_overlap": 8.45
+          },
+          {
+            "from": "Vegetation",
+            "to": "Built-up",
+            "pixels": 4049,
+            "area_km2": 3.3663,
+            "pct_of_accepted_overlap": 6.18
+          },
+          {
+            "from": "Built-up",
+            "to": "Water",
+            "pixels": 2858,
+            "area_km2": 2.3761,
+            "pct_of_accepted_overlap": 4.36
+          },
+          {
+            "from": "Vegetation",
+            "to": "Cropland",
+            "pixels": 2536,
+            "area_km2": 2.1084,
+            "pct_of_accepted_overlap": 3.87
+          },
+          {
+            "from": "Bare soil / sediment",
+            "to": "Built-up",
+            "pixels": 2021,
+            "area_km2": 1.6802,
+            "pct_of_accepted_overlap": 3.08
+          },
+          {
+            "from": "Cropland",
+            "to": "Vegetation",
+            "pixels": 2000,
+            "area_km2": 1.6628,
+            "pct_of_accepted_overlap": 3.05
+          },
+          {
+            "from": "Water",
+            "to": "Vegetation",
+            "pixels": 1737,
+            "area_km2": 1.4441,
+            "pct_of_accepted_overlap": 2.65
+          },
+          {
+            "from": "Built-up",
+            "to": "Bare soil / sediment",
+            "pixels": 1473,
+            "area_km2": 1.2246,
+            "pct_of_accepted_overlap": 2.25
+          },
+          {
+            "from": "Cropland",
+            "to": "Built-up",
+            "pixels": 1450,
+            "area_km2": 1.2055,
+            "pct_of_accepted_overlap": 2.21
+          },
+          {
+            "from": "Water",
+            "to": "Built-up",
+            "pixels": 1213,
+            "area_km2": 1.0085,
+            "pct_of_accepted_overlap": 1.85
+          },
+          {
+            "from": "Bare soil / sediment",
+            "to": "Vegetation",
+            "pixels": 416,
+            "area_km2": 0.3459,
+            "pct_of_accepted_overlap": 0.63
+          },
+          {
+            "from": "Vegetation",
+            "to": "Water",
+            "pixels": 408,
+            "area_km2": 0.3392,
+            "pct_of_accepted_overlap": 0.62
+          },
+          {
+            "from": "Water",
+            "to": "Cropland",
+            "pixels": 351,
+            "area_km2": 0.2918,
+            "pct_of_accepted_overlap": 0.54
+          },
+          {
+            "from": "Cropland",
+            "to": "Water",
+            "pixels": 268,
+            "area_km2": 0.2228,
+            "pct_of_accepted_overlap": 0.41
+          }
+        ],
+        "reliability_breakdown_pct": {
+          "accepted_transition_or_stable_pct": 100.0,
+          "low_confidence_abstained_pct": 0.0,
+          "geographic_shifted_abstained_pct": 0.0,
+          "invalid_or_cloud_masked_pct": 0.0
+        },
+        "changed_accepted_pct": 51.57,
+        "changed_accepted_km2": 28.0995,
+        "limitations": "Transitions are computed strictly across valid, unmasked pixels that passed BOTH Gate 1 (Uncertainty) and Gate 2 (AOA Applicability). Seasonal hydrology or sediment exposure can induce valid spectral class transitions without confirmed anthropogenic construction."
+      },
+      "binary_change_confusion": {
+        "valid_pixels": 65536,
+        "true_changed_detected": 9257,
+        "false_change_detected": 24541,
+        "missed_change": 8332,
+        "true_stable": 23406
+      }
+    }
+  },
+  "generated_at": "2026-12-03T23:38:19.471434+00:00"
+}

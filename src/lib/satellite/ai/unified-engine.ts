@@ -16,6 +16,8 @@ import path from 'path';
 import fs from 'fs/promises';
 import fsSync from 'fs';
 import os from 'os';
+import { resolveSatelliteInputToPath } from '../image-processor';
+import { planetaryEventBus } from '../streaming';
 
 export interface SpecialistInferenceRequest {
   beforePathOrUrl: string;
@@ -90,6 +92,8 @@ export async function runSpecialistInference(
   req: SpecialistInferenceRequest
 ): Promise<SpecialistInferenceResponse> {
   const pythonScript = path.resolve(process.cwd(), 'src', 'lib', 'satellite', 'specialist_ai.py');
+  const resolvedBefore = await resolveSatelliteInputToPath(req.beforePathOrUrl);
+  const resolvedAfter = await resolveSatelliteInputToPath(req.afterPathOrUrl);
   const tempDir = path.join(os.tmpdir(), `orbinex_ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`);
   await fs.mkdir(tempDir, { recursive: true });
   const outputJson = path.join(tempDir, 'output.json');
@@ -101,8 +105,8 @@ export async function runSpecialistInference(
     const pythonExe = process.platform === 'win32' ? 'python' : 'python3';
     const py = spawn(pythonExe, [
       pythonScript,
-      '--before', req.beforePathOrUrl,
-      '--after', req.afterPathOrUrl,
+      '--before', resolvedBefore,
+      '--after', resolvedAfter,
       '--area-km2', String(areaKm2),
       '--bbox', bboxArg,
       '--output-json', outputJson,
@@ -115,7 +119,23 @@ export async function runSpecialistInference(
       try {
         if (code === 0 && fsSync.existsSync(outputJson)) {
           const raw = await fs.readFile(outputJson, 'utf-8');
-          const parsed = JSON.parse(raw);
+          const parsed = JSON.parse(raw) as SpecialistInferenceResponse;
+          planetaryEventBus.publish(
+            'geointel.change_detected',
+            {
+              workstreams: parsed.workstreams_verified,
+              confidencePct: parsed.composite_confidence_pct,
+              forestAlert: parsed.specialists?.forest?.alert_level,
+              canopyLossPct: parsed.specialists?.forest?.metrics?.canopy_loss_pct,
+              newConstructionPct: parsed.specialists?.building?.metrics?.new_construction_pct,
+              waterInundationPct: parsed.specialists?.water?.metrics?.water_inundation_pct,
+              source: 'specialist_ai.py',
+            },
+            {
+              bbox: req.bbox,
+              areaKm2,
+            }
+          );
           resolve(parsed);
         } else {
           reject(new Error(`Specialist AI inference exited with code ${code}: ${stderr}`));

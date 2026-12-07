@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import fsp from 'fs/promises';
+import path from 'path';
 import { isAllowedSatelliteUrl } from '@/lib/satellite/security';
 import { processSatelliteAsset } from '@/lib/satellite/image-processor';
 
@@ -28,6 +30,32 @@ function isJp2Buffer(buf: Buffer): boolean {
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
+  const fileParam = searchParams.get('file');
+  if (fileParam) {
+    const allowedDir = path.resolve(process.cwd(), '.cache', 'satellite-aligned');
+    const resolvedFile = path.resolve(fileParam);
+    const rel = path.relative(allowedDir, resolvedFile);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !/\.(png|jpe?g|webp)$/i.test(resolvedFile)) {
+      return NextResponse.json({ error: 'Forbidden: file path outside allowed satellite cache' }, { status: 403 });
+    }
+    try {
+      const buf = await fsp.readFile(resolvedFile);
+      const ext = path.extname(resolvedFile).toLowerCase();
+      const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+      return new NextResponse(new Uint8Array(buf), {
+        status: 200,
+        headers: {
+          'Content-Type': mime,
+          'Content-Length': String(buf.length),
+          'Cache-Control': 'public, max-age=3600',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    } catch {
+      return NextResponse.json({ error: 'Cached aligned satellite asset not found' }, { status: 404 });
+    }
+  }
+
   const targetUrl = searchParams.get('url');
 
   if (!targetUrl) {

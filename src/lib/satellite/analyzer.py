@@ -1,10 +1,12 @@
 """
 ORBINEX — Automated Satellite Multi-Temporal Change Analyzer
 Analyzes two georeferenced satellite scenes (BEFORE and AFTER) over the same AOI:
-- Computes visible spectral proxies for Vegetation (NDVI proxy), Water (NDWI proxy), and Built-Up/Soil Disturbance
-- Generates a change classification mask and spatial delta heatmap PNG
-- Calculates real area change statistics in km² and percentage of AOI
-- Distinguishes physical spectral changes from interpretive observations
+- Computes visible-band RGB spectral proxy indicators (Visible Green-Red Ratio for vegetation vigor,
+  Visible Green-Blue Ratio for surface water/moisture, and Mean Visible Brightness for bare-soil/built-up disturbance)
+- Note: These are visible RGB proxies derived from rendered optical composites, NOT calibrated NIR/SWIR Sentinel-2 NDVI/NDWI.
+- Generates a change classification mask, pixel-level accounting, and spatial delta heatmap PNG
+- Calculates real area change statistics in km² and percentage of valid overlapping pixels
+- Distinguishes physical spectral changes from heuristic coverage/quality scoring
 """
 
 import sys
@@ -27,7 +29,7 @@ def download_or_load(path_or_url, temp_dir):
         return dest
     return path_or_url
 
-def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=None, after_date=None):
+def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=None, after_date=None, sensor_family="OPTICAL"):
     # Ensure matching dimensions
     w = min(before_img.width, after_img.width)
     h = min(before_img.height, after_img.height)
@@ -73,6 +75,7 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
     if valid_overlap_pct < 25.0:
         return {
             "status": "warning",
+            "metrics_available": False,
             "aoi_area_km2": round(total_area_km2, 2),
             "valid_overlap_pct": valid_overlap_pct,
             "total_change_pct": 0.0,
@@ -84,8 +87,22 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
                 "vegetation_gain_km2": 0.0,
                 "water_shift_pct": 0.0,
                 "water_shift_km2": 0.0,
+                "water_gain_pct": 0.0,
+                "water_gain_km2": 0.0,
+                "water_loss_pct": 0.0,
+                "water_loss_km2": 0.0,
                 "builtup_disturbance_pct": 0.0,
                 "builtup_disturbance_km2": 0.0
+            },
+            "pixel_accounting": {
+                "canvas_width": int(w),
+                "canvas_height": int(h),
+                "total_canvas_pixels": int(total_area_pixels),
+                "total_valid_pixels": int(total_valid_pixels),
+                "valid_overlap_pct": valid_overlap_pct,
+                "union_changed_pixels": 0,
+                "gross_category_sum_pixels": 0,
+                "multi_label_overlap_pixels": 0,
             },
             "summary": f"Insufficient overlapping surface imagery ({valid_overlap_pct}% valid pixels). Observation passes intersect satellite swath boundary or cloud/nodata void.",
             "findings": [
@@ -93,31 +110,47 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
                 "Acquisitions contain large unobserved swath margins (nodata). Comparison requires overlapping cloud-free coverage."
             ],
             "confidence_pct": 0,
+            "quality_note": "Heuristic coverage/quality score set to 0 because valid overlapping pixels fell below the 25% minimum threshold.",
             "limitations": "Analysis aborted due to insufficient valid observation overlap across satellite passes."
         }, Image.fromarray(np.zeros((h, w, 4), dtype=np.uint8), mode='RGBA')
 
-    # 1. Vegetation Index Proxy: (G - R) / (G + R + eps)
-    eps = 1e-4
-    b_veg = (b_g - b_r) / (b_g + b_r + eps)
-    a_veg = (a_g - a_r) / (a_g + a_r + eps)
-    d_veg = a_veg - b_veg
-    
-    # 2. Water / Moisture Index Proxy: (G - B) / (G + B + eps)
-    b_wat = (b_g - b_b) / (b_g + b_b + eps)
-    a_wat = (a_g - a_b) / (a_g + a_b + eps)
-    d_wat = a_wat - b_wat
-    
-    # 3. Brightness / Built-up ground disturbance: (R + G + B) / 3
-    b_bri = (b_r + b_g + b_b) / 3.0
-    a_bri = (a_r + a_g + a_b) / 3.0
-    d_bri = a_bri - b_bri
-    
-    # Significant change thresholds
-    veg_loss_mask = valid_mask & ((d_veg < -0.06) | ((d_veg < -0.03) & (d_bri > 12)))
-    veg_gain_mask = valid_mask & (d_veg > 0.07)
-    water_gain_mask = valid_mask & (d_wat > 0.12) & (a_bri < 130)
-    water_loss_mask = valid_mask & (d_wat < -0.12) & (b_bri < 130)
-    urban_expansion_mask = valid_mask & ((d_bri > 18) | (np.abs(d_bri) > 28)) & ~veg_loss_mask
+    is_sar = str(sensor_family or "OPTICAL").strip().upper() == "SAR"
+
+    if is_sar:
+        # Strict Sentinel-1 SAR separation: NEVER apply optical green/red/blue proxies to radar amplitude!
+        b_gray = (b_r + b_g + b_b) / 3.0
+        a_gray = (a_r + a_g + a_b) / 3.0
+        d_amp = a_gray - b_gray
+
+        # SAR structural backscatter gain vs specular water/smoothing decrease
+        urban_expansion_mask = valid_mask & (d_amp > 24.0)
+        water_gain_mask = valid_mask & (d_amp < -24.0)
+        water_loss_mask = np.zeros_like(valid_mask)
+        veg_loss_mask = np.zeros_like(valid_mask)
+        veg_gain_mask = np.zeros_like(valid_mask)
+    else:
+        # 1. Vegetation Index Proxy: (G - R) / (G + R + eps)
+        eps = 1e-4
+        b_veg = (b_g - b_r) / (b_g + b_r + eps)
+        a_veg = (a_g - a_r) / (a_g + a_r + eps)
+        d_veg = a_veg - b_veg
+
+        # 2. Water / Moisture Index Proxy: (G - B) / (G + B + eps)
+        b_wat = (b_g - b_b) / (b_g + b_b + eps)
+        a_wat = (a_g - a_b) / (a_g + a_b + eps)
+        d_wat = a_wat - b_wat
+
+        # 3. Brightness / Built-up ground disturbance: (R + G + B) / 3
+        b_bri = (b_r + b_g + b_b) / 3.0
+        a_bri = (a_r + a_g + a_b) / 3.0
+        d_bri = a_bri - b_bri
+
+        # Significant change thresholds
+        veg_loss_mask = valid_mask & ((d_veg < -0.06) | ((d_veg < -0.03) & (d_bri > 12)))
+        veg_gain_mask = valid_mask & (d_veg > 0.07)
+        water_gain_mask = valid_mask & (d_wat > 0.12) & (a_bri < 130)
+        water_loss_mask = valid_mask & (d_wat < -0.12) & (b_bri < 130)
+        urban_expansion_mask = valid_mask & ((d_bri > 18) | (np.abs(d_bri) > 28)) & ~veg_loss_mask
 
     # Calculate pixel counts and percentages
     veg_loss_count = int(np.sum(veg_loss_mask))
@@ -128,12 +161,19 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
 
     veg_loss_pct = round((veg_loss_count / total_valid_pixels) * 100, 2)
     veg_gain_pct = round((veg_gain_count / total_valid_pixels) * 100, 2)
+    water_gain_pct = round((water_gain_count / total_valid_pixels) * 100, 2)
+    water_loss_pct = round((water_loss_count / total_valid_pixels) * 100, 2)
     water_change_pct = round(((water_gain_count - water_loss_count) / total_valid_pixels) * 100, 2)
     urban_pct = round((urban_count / total_valid_pixels) * 100, 2)
 
-    total_changed_pixels = np.sum(veg_loss_mask | veg_gain_mask | water_gain_mask | water_loss_mask | urban_expansion_mask)
+    union_changed_mask = veg_loss_mask | veg_gain_mask | water_gain_mask | water_loss_mask | urban_expansion_mask
+    total_changed_pixels = int(np.sum(union_changed_mask))
+    gross_category_sum_pixels = veg_loss_count + veg_gain_count + water_gain_count + water_loss_count + urban_count
+    multi_label_overlap_pixels = int(gross_category_sum_pixels - total_changed_pixels)
+    gross_changed_pct = round((float(gross_category_sum_pixels) / total_valid_pixels) * 100, 2)
     total_change_pct = round(min(100.0, (float(total_changed_pixels) / total_valid_pixels) * 100), 2)
     changed_area_km2 = round((total_change_pct / 100.0) * total_area_km2, 2)
+    effective_pixel_area_km2 = round(total_area_km2 / float(total_valid_pixels), 6)
 
     # Check for identical passes or zero inter-temporal variance
     mean_abs_diff = float(np.mean(np.abs(a_arr[valid_mask] - b_arr[valid_mask]))) if total_valid_pixels > 0 else 0.0
@@ -177,6 +217,44 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
 
     heatmap_img = Image.fromarray(heatmap_rgba, mode='RGBA')
 
+    # Extract georeferenceable normalized bounding boxes [x0, y0, x1, y1] from genuine changed grid cells
+    candidate_change_boxes = []
+    if not is_identical_pass and total_valid_pixels > 0:
+        gx, gy = 8, 8
+        cw = max(1, w // gx)
+        ch = max(1, h // gy)
+        for ry in range(gy):
+            y_start = ry * ch
+            y_end = h if ry == gy - 1 else (ry + 1) * ch
+            for rx in range(gx):
+                x_start = rx * cw
+                x_end = w if rx == gx - 1 else (rx + 1) * cw
+                cell_valid = valid_mask[y_start:y_end, x_start:x_end]
+                v_cnt = int(np.sum(cell_valid))
+                if v_cnt < 10:
+                    continue
+                cell_chg = union_changed_mask[y_start:y_end, x_start:x_end]
+                chg_ratio = float(np.sum(cell_chg)) / float(v_cnt)
+                if chg_ratio >= 0.08:
+                    urb_cnt = int(np.sum(urban_expansion_mask[y_start:y_end, x_start:x_end]))
+                    veg_cnt = int(np.sum(veg_loss_mask[y_start:y_end, x_start:x_end]))
+                    wat_cnt = int(np.sum(water_gain_mask[y_start:y_end, x_start:x_end]))
+                    hint = (
+                        "new_construction_like"
+                        if urb_cnt >= max(veg_cnt, wat_cnt)
+                        else ("vegetation_removal" if veg_cnt >= wat_cnt else "surface_disturbance")
+                    )
+                    candidate_change_boxes.append({
+                        "x0": round(float(x_start) / float(w), 4),
+                        "y0": round(float(y_start) / float(h), 4),
+                        "x1": round(float(x_end) / float(w), 4),
+                        "y1": round(float(y_end) / float(h), 4),
+                        "changeDensity": round(chg_ratio, 4),
+                        "categoryHint": hint,
+                    })
+        candidate_change_boxes.sort(key=lambda b: b["changeDensity"], reverse=True)
+        candidate_change_boxes = candidate_change_boxes[:8]
+
     # Generate Findings Summary
     findings = []
     if is_identical_pass:
@@ -184,14 +262,21 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
         confidence_pct = 0
     else:
         if veg_loss_pct > 1.0:
-            findings.append(f"Vegetation reduction/clearing detected across {round(veg_loss_pct * total_area_km2 / 100, 2)} km² ({veg_loss_pct}% of AOI)")
+            findings.append(f"Visible Green-Red proxy decrease (vegetation browning/clearing or sediment exposure) across {round(veg_loss_pct * total_area_km2 / 100, 2)} km² ({veg_loss_pct}% of valid pixels, {veg_loss_count:,} px)")
         if veg_gain_pct > 1.0:
-            findings.append(f"Vegetative regrowth/greening observed across {round(veg_gain_pct * total_area_km2 / 100, 2)} km² ({veg_gain_pct}% of AOI)")
-        if abs(water_change_pct) > 0.8:
-            shift_word = "expansion" if water_change_pct > 0 else "retreat"
-            findings.append(f"Surface water {shift_word} identified across {abs(round(water_change_pct * total_area_km2 / 100, 2))} km² ({abs(water_change_pct)}% of AOI)")
+            findings.append(f"Visible Green-Red proxy increase (vegetative greening/regrowth) across {round(veg_gain_pct * total_area_km2 / 100, 2)} km² ({veg_gain_pct}% of valid pixels, {veg_gain_count:,} px)")
+        if abs(water_change_pct) > 0.8 or water_gain_pct > 0.8 or water_loss_pct > 0.8:
+            shift_word = "net expansion" if water_change_pct > 0 else "net retreat"
+            findings.append(
+                f"Visible Green-Blue moisture/water proxy {shift_word} of {abs(water_change_pct)}% "
+                f"({abs(round(water_change_pct * total_area_km2 / 100, 2))} km² net; "
+                f"+{water_gain_pct}% gain [{water_gain_count:,} px] vs -{water_loss_pct}% loss [{water_loss_count:,} px])"
+            )
         if urban_pct > 0.8:
-            findings.append(f"Surface disturbance / built-up expansion identified across {round(urban_pct * total_area_km2 / 100, 2)} km² ({urban_pct}% of AOI)")
+            findings.append(
+                f"High visible-brightness / bare-surface shift (sediment bars, excavation, built-up roofs, or solar glint) "
+                f"detected across {round(urban_pct * total_area_km2 / 100, 2)} km² ({urban_pct}% of valid pixels, {urban_count:,} px)"
+            )
             
         if not findings:
             findings.append("No major morphological disturbances detected between observation passes (stable surface envelope).")
@@ -207,15 +292,21 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
         findings.extend(temporal_notes)
 
     summary = "; ".join(findings[:2])
+    quality_note = (
+        "Heuristic Input Quality Score (0% on identical or <25% overlap passes; baseline 92 scaled for valid overlap <80% "
+        "and penalized -15 pts when seasonal offset >=4 months). Represents input quality, NOT calibrated probabilities or ground-truth classification accuracy."
+    )
 
     return {
         "status": "warning" if (is_identical_pass or valid_overlap_pct < 70) else "success",
+        "metrics_available": True,
         "aoi_area_km2": round(total_area_km2, 2),
         "valid_overlap_pct": valid_overlap_pct,
         "temporal_gap_days": temporal_gap_days,
         "seasonal_offset_months": seasonal_offset_months,
         "total_change_pct": total_change_pct,
         "changed_area_km2": changed_area_km2,
+        "candidate_change_boxes": candidate_change_boxes,
         "metrics": {
             "vegetation_loss_pct": veg_loss_pct,
             "vegetation_loss_km2": round(veg_loss_pct * total_area_km2 / 100, 2),
@@ -223,13 +314,102 @@ def analyze_changes(before_img, after_img, total_area_km2=100.0, before_date=Non
             "vegetation_gain_km2": round(veg_gain_pct * total_area_km2 / 100, 2),
             "water_shift_pct": water_change_pct,
             "water_shift_km2": round(water_change_pct * total_area_km2 / 100, 2),
+            "water_gain_pct": water_gain_pct,
+            "water_gain_km2": round(water_gain_pct * total_area_km2 / 100, 2),
+            "water_loss_pct": water_loss_pct,
+            "water_loss_km2": round(water_loss_pct * total_area_km2 / 100, 2),
             "builtup_disturbance_pct": urban_pct,
             "builtup_disturbance_km2": round(urban_pct * total_area_km2 / 100, 2)
+        },
+        "pixel_accounting": {
+            "canvas_width": int(w),
+            "canvas_height": int(h),
+            "total_canvas_pixels": int(total_area_pixels),
+            "total_valid_pixels": int(total_valid_pixels),
+            "valid_overlap_pct": valid_overlap_pct,
+            "effective_pixel_area_km2": effective_pixel_area_km2,
+            "union_changed_pixels": total_changed_pixels,
+            "union_changed_pct": total_change_pct,
+            "gross_category_sum_pixels": int(gross_category_sum_pixels),
+            "gross_category_sum_pct": gross_changed_pct,
+            "multi_label_overlap_pixels": multi_label_overlap_pixels,
+            "categories": {
+                "vegetation_loss": {
+                    "pixel_count": veg_loss_count,
+                    "pct_of_valid": veg_loss_pct,
+                    "area_km2": round(veg_loss_pct * total_area_km2 / 100, 2),
+                    "rule": "d_VGRR < -0.06 OR (d_VGRR < -0.03 AND d_Bri > 12)",
+                },
+                "vegetation_gain": {
+                    "pixel_count": veg_gain_count,
+                    "pct_of_valid": veg_gain_pct,
+                    "area_km2": round(veg_gain_pct * total_area_km2 / 100, 2),
+                    "rule": "d_VGRR > 0.07",
+                },
+                "water_gain": {
+                    "pixel_count": water_gain_count,
+                    "pct_of_valid": water_gain_pct,
+                    "area_km2": round(water_gain_pct * total_area_km2 / 100, 2),
+                    "rule": "d_VGBR > 0.12 AND a_Bri < 130",
+                },
+                "water_loss": {
+                    "pixel_count": water_loss_count,
+                    "pct_of_valid": water_loss_pct,
+                    "area_km2": round(water_loss_pct * total_area_km2 / 100, 2),
+                    "rule": "d_VGBR < -0.12 AND b_Bri < 130",
+                },
+                "brightness_disturbance": {
+                    "pixel_count": urban_count,
+                    "pct_of_valid": urban_pct,
+                    "area_km2": round(urban_pct * total_area_km2 / 100, 2),
+                    "rule": "(d_Bri > 18 OR |d_Bri| > 28) AND NOT vegetation_loss",
+                },
+            },
+        },
+        "gross_vs_net": {
+            "union_changed_pct": total_change_pct,
+            "union_changed_km2": changed_area_km2,
+            "gross_category_sum_pct": gross_changed_pct,
+            "water_gain_pct": water_gain_pct,
+            "water_loss_pct": water_loss_pct,
+            "net_water_shift_pct": water_change_pct,
+            "overlap_reconciliation": (
+                f"Union change mask covers {total_changed_pixels:,} unique valid pixels ({total_change_pct}%). "
+                f"Individual non-exclusive category masks sum to {gross_category_sum_pixels:,} pixel-labels ({gross_changed_pct}%), "
+                f"with {multi_label_overlap_pixels:,} pixels satisfying multiple spectral proxy rules (e.g. brightness shift overlapping water or greening)."
+            ),
+        },
+        "methodology": {
+            "mode": (
+                "Sentinel-1 SAR Backscatter Amplitude Shift (Optical Indices Disabled)"
+                if is_sar
+                else "Visible RGB Multi-Temporal Proxy Analysis (Preview/Composite Raster)"
+            ),
+            "sensor_family": "SAR" if is_sar else "OPTICAL",
+            "nir_swir_bands_used": False,
+            "indices": (
+                {
+                    "sar_amplitude_increase": "Amplitude delta > +24 DN (potential new rough surface / double-bounce structure)",
+                    "sar_specular_decrease": "Amplitude delta < -24 DN (potential specular surface / standing water)",
+                }
+                if is_sar
+                else {
+                    "vegetation_proxy": "Visible Green-Red Ratio (VGRR) = (G - R) / (G + R + 1e-4)",
+                    "water_proxy": "Visible Green-Blue Ratio (VGBR) = (G - B) / (G + B + 1e-4)",
+                    "brightness_proxy": "Mean Visible Brightness (Bri) = (R + G + B) / 3",
+                }
+            ),
         },
         "summary": summary,
         "findings": findings,
         "confidence_pct": confidence_pct,
-        "limitations": "Spectral proxy indices calculated from visible satellite bands. Meteorological illumination, swath boundary nodata, and seasonal phenology may contribute to residual variance."
+        "quality_note": quality_note,
+        "limitations": (
+            "Computed from Sentinel-1 SAR amplitude renders; radar speckle, incidence angle, and soil moisture affect backscatter. No optical NDVI/NDWI was computed."
+            if is_sar
+            else "Computed from 3-band/RGBA visible optical composites using RGB ratios (VGRR/VGBR/Brightness), NOT NIR/SWIR multispectral bands (B8/B11/B12). "
+            "Bright alluvial sandbars, turbidity, glint, and construction share overlapping visible reflectance signatures; field validation or full-band COG analysis is required for causal attribution."
+        ),
     }, heatmap_img
 
 def main():
@@ -241,6 +421,7 @@ def main():
     parser.add_argument("--area-km2", type=float, default=100.0, help="Total AOI area in km²")
     parser.add_argument("--before-date", required=False, help="Before observation acquisition date")
     parser.add_argument("--after-date", required=False, help="After observation acquisition date")
+    parser.add_argument("--sensor-family", default="OPTICAL", help="Sensor family (OPTICAL or SAR)")
     args = parser.parse_args()
 
     temp_dir = os.path.join(os.path.dirname(os.path.abspath(args.output_json)), ".tmp_analysis")
@@ -254,7 +435,7 @@ def main():
             # Preserve RGBA if present, otherwise RGB
             b_img = b_raw.convert('RGBA') if b_raw.mode in ('RGBA', 'LA') else b_raw.convert('RGB')
             a_img = a_raw.convert('RGBA') if a_raw.mode in ('RGBA', 'LA') else a_raw.convert('RGB')
-            report, heatmap = analyze_changes(b_img, a_img, args.area_km2, args.before_date, args.after_date)
+            report, heatmap = analyze_changes(b_img, a_img, args.area_km2, args.before_date, args.after_date, args.sensor_family)
 
             with open(args.output_json, 'w', encoding='utf-8') as f:
                 json.dump(report, f, indent=2)

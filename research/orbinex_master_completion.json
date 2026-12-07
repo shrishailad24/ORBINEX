@@ -1,0 +1,297 @@
+{
+  "audit_id": "orbinex-phase0-master-audit",
+  "generated_at_utc": "2026-12-06T07:36:47.475267+00:00",
+  "overall_percentage_policy": "OMITTED_BY_DESIGN (per scientific audit rule: implementation, engineering tests, and scientific 90%+ validation must never be collapsed into an invented percentage)",
+  "status_taxonomy": [
+    "IMPLEMENTED",
+    "TESTED",
+    "SCIENTIFICALLY_VALIDATED",
+    "PARTIALLY_IMPLEMENTED",
+    "BLOCKED",
+    "NOT_IMPLEMENTED"
+  ],
+  "module_status_counts": {
+    "IMPLEMENTED": 3,
+    "PARTIALLY_IMPLEMENTED": 10,
+    "TESTED": 7,
+    "NOT_IMPLEMENTED": 1,
+    "BLOCKED": 1
+  },
+  "flag_counts": {
+    "implemented_true": 21,
+    "tested_true": 20,
+    "scientifically_validated_true": 0,
+    "total_modules": 22
+  },
+  "acceptance_90_percent_gate_summary": {
+    "PASS_90_PERCENT_TARGET": 0,
+    "BELOW_TARGET_OR_EXPERIMENTAL": 7,
+    "BLOCKED_MISSING_DATA_OR_GROUND_TRUTH": 1
+  },
+  "modules": [
+    {
+      "id": 1,
+      "module": "Frontend",
+      "primary_status": "IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "Next.js 16.5.0 / React 19 UI (SatelliteComparePanel.tsx, GeeIntelligencePanel.tsx, GeoShiftResearchModal.tsx, DatasetCatalogueModal.tsx, OperationsCenterModal.tsx, Cesium3DViewer.tsx). tsc --noEmit exit 0.",
+      "gaps_and_blockers": "Interactive auth/login UI absent; research dashboard mixes v1/v2 metrics without formal 90% acceptance tier badges or AOI provenance drilldown."
+    },
+    {
+      "id": 2,
+      "module": "Backend",
+      "primary_status": "PARTIALLY_IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "143 Next.js App Router API routes + Python worker subprocesses (worker.py, gee_service.py, report_generator.py). /api/health, /api/research/spark/health, /api/research/multimodal verified HTTP 200.",
+      "gaps_and_blockers": "JSON/JSONL flat-file persistence (.cache/orbinex-data/) instead of transactional DB; inconsistent auth coverage across /api/satellite/* vs /api/gee/*; no job queue persistence across server restarts."
+    },
+    {
+      "id": 3,
+      "module": "Satellite data sources",
+      "primary_status": "PARTIALLY_IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "STAC open search/adapters (Element84/MPC/Copernicus), GEE service (S2/S1/Landsat), commercial VHR quotes (Maxar/Planet/Airbus specs). Multimodal manifest: 38 catalogue entries (10 READY_FOR_TRAINING, 3 VALIDATED, 8 ACCESSIBLE, 11 DISCOVERED, 6 BLOCKED_OR_GATED).",
+      "gaps_and_blockers": "GEE credentials not configured in local runtime; commercial VHR ordering gated; 2026-12-05 Dhubri PDF confused Sentinel-1 GRD scenes with Sentinel-2 L2A preview metadata on page 6."
+    },
+    {
+      "id": 4,
+      "module": "AOI management",
+      "primary_status": "PARTIALLY_IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "validateAndNormalizeAoi, geodesic area calculator, polygon/BBox/GeoJSON support in aoi.ts, aoi-store.ts, /api/satellite/aoi and /api/gee/aoi.",
+      "gaps_and_blockers": "/api/satellite/aoi lacks server session authentication or user isolation; Dhubri 2026-12-05 PDF BBox [89.93, 25.98, 90.03, 26.06] (~88.9 km2 planar-geodesic estimate) vs printed ~99.59 km2 needs formal geodesic verification; no PostGIS storage."
+    },
+    {
+      "id": 5,
+      "module": "Raster processing",
+      "primary_status": "PARTIALLY_IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "aligner.py (UTM EPSG, Web Mercator, sub-pixel alignment specs), processor.py, cog-reader.ts, geoshiftnet preprocessing.py (PB>=04.00 S2 offset, Landsat C2, S1 dB).",
+      "gaps_and_blockers": "Operational /api/satellite/report spawns analyzer.py on PIL-resized 640px RGB preview images with percentile stretch rather than native georeferenced 10m/20m COGs; lacks full GeoTIFF CRS/transform enforcement in live dossier pipeline."
+    },
+    {
+      "id": 6,
+      "module": "Spectral analysis",
+      "primary_status": "PARTIALLY_IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "True NDVI/NDWI/MNDWI/NDBI/NDMI/EVI implemented in Python geoshiftnet preprocessing.py and gee_service.py; VGRR/VGBR visible proxies in analyzer.py.",
+      "gaps_and_blockers": "Live /api/satellite/report pipeline relies on VGRR/VGBR RGB proxies instead of calibrated NIR/SWIR bands, and Dhubri 2026-12-05 PDF applied optical VGRR/VGBR documentation to Sentinel-1 radar captures."
+    },
+    {
+      "id": 7,
+      "module": "Change detection",
+      "primary_status": "PARTIALLY_IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "analyzer.py RGB proxy differencing, transition_matrix.py area/uncertainty accounting, OSCD/LEVIR-CD/SECOND adapters & V1/V2 benchmarks.",
+      "gaps_and_blockers": "2026-12-05 Dhubri PDF failed/skipped differencing ('Quantitative Raster Differencing Unavailable'); OSCD unseen-city F1=0.2780 and LEVIR-CD F1=0.0451 are far below 90%+ targets; no validated pixel ground truth on live Dhubri captures."
+    },
+    {
+      "id": 8,
+      "module": "Land-cover classification",
+      "primary_status": "TESTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "Bengaluru->Dhubri LULC (6 WorldCover classes), BigEarthNet-19 (mAP=0.6027), SEN12MS-CR (OA=0.9281 dominated by class_0). V2.1 C8 achieved In-Domain OA=0.7541 and OOD OA=0.3909 / Macro-F1=0.2358 (3 seeds, beat Siamese U-Net).",
+      "gaps_and_blockers": "Far below >=90% OA / >=85% Macro-F1 target (turbid Brahmaputra river water NDBI=+0.1856 mimics urban concrete; 4 source Wetland px; ESA WorldCover 10m label noise). Insufficient multi-biome training data."
+    },
+    {
+      "id": 9,
+      "module": "Building detection",
+      "primary_status": "TESTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "SpaceNet Buildings Vegas->Paris benchmarked across Strategy B/C/D and V2 (best F1_Dice=0.4747, IoU=0.3112, OA=0.8111 in V1 Strategy D; V2 F1=0.4688, OA=0.8038).",
+      "gaps_and_blockers": "Below 90% OA / 80% mIoU / object-level AP50/AP75 gates; no AP50/AP75 object-matching evaluator yet; heuristic BuildingSpecialist in specialist_ai.py."
+    },
+    {
+      "id": 10,
+      "module": "Road detection",
+      "primary_status": "TESTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "SpaceNet Roads benchmarked in V1 Strategy B (F1=0.5391), Strategy C (best F1=0.6230, IoU=0.4524, OA=0.8853), and V2 (F1=0.5706, Recall=0.8669, OA=0.7910).",
+      "gaps_and_blockers": "Below >=90% pixel OA / >=80% IoU; lacks road topology/connectivity metrics and Tversky over-recall tuning."
+    },
+    {
+      "id": 11,
+      "module": "Water monitoring",
+      "primary_status": "PARTIALLY_IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "JRC GSW data downloaded locally, NDWI/MNDWI implemented in gee_service.py/preprocessing.py; Dhubri Water OOD F1 improved from 0.2242 -> 0.4511 (V2.1 C8).",
+      "gaps_and_blockers": "Turbid alluvial water (NDWI=-0.1733 in Brahmaputra) misclassified as Built-up; no SAR water-masking operational pipeline on Sentinel-1 GRD intensities."
+    },
+    {
+      "id": 12,
+      "module": "Vegetation monitoring",
+      "primary_status": "PARTIALLY_IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "NDVI/EVI formulas in gee_service.py & features.py; ForestSpecialist in specialist_ai.py; Dhubri Vegetation/Cropland F1 ~0.34 / 0.68.",
+      "gaps_and_blockers": "ForestSpecialist uses visible (G-R)/(G+R) RGB proxy; lacks field-validated phenology/biomass ground truth."
+    },
+    {
+      "id": 13,
+      "module": "Disaster analysis",
+      "primary_status": "TESTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "xView2 5-class building damage evaluated across unseen disasters (best V1 Strategy C Macro-F1=0.2635, OA=0.8931, mIoU=0.2246; V2 regressed to Macro-F1=0.2068 due to class-0 under-weighting).",
+      "gaps_and_blockers": "Severe rare-damage class collapse (class_2/3/4 F1 <= 0.012); misses >=85% Macro-F1 / >=90% critical-class recall gates."
+    },
+    {
+      "id": 14,
+      "module": "GeoShiftNet",
+      "primary_status": "TESTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "V1 CORAL, V2 Hierarchical ResUNet (v2_95_mission_results.json), and V2.1 C8_SiameseV2_Raw6_RadJitter (v2_continuation_results.json: In-OA=0.7541, OOD OA=0.3909, OOD Macro-F1=0.2358+-0.0055, beat Siamese U-Net).",
+      "gaps_and_blockers": "Demonstrated geographic OOD improvement over baselines, but 0.3909 OOD OA and 0.2358 F1 remain experimental and cannot pass 90% acceptance without multi-biome training data."
+    },
+    {
+      "id": 15,
+      "module": "Multimodal AI",
+      "primary_status": "TESTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "Sensor-isolated stems & multi-head training across SpaceNet, xView2, BigEarthNet, SEN12MS-CR, OSCD, LEVIR-CD; SECOND adapter fail-closed (raw archive blocked on external GDrive).",
+      "gaps_and_blockers": "Several tasks exhibit negative transfer or majority-class collapse (SEN12MS-CR 0.9281 OA predicts class_0 uniformly; V2 xView2 regressed -0.0567); CPU-only training (cuda_available=False)."
+    },
+    {
+      "id": 16,
+      "module": "Geographic generalisation",
+      "primary_status": "TESTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "Strict spatial block splits, city/disaster/country/season holdouts, PySpark leakage checks (group_overlap=[], check_spatial_leakage=[]), 64-tile bootstrap 95% CIs.",
+      "gaps_and_blockers": "Unseen-region accuracy lags far behind in-domain accuracy across every spatial task due to covariate shift (PSI up to 1.6076) and single-source training."
+    },
+    {
+      "id": 17,
+      "module": "Uncertainty estimation",
+      "primary_status": "IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "MC dropout entropy, Area of Applicability (GeoApplicabilityEstimator), bounded T>=1.0 scaling, AURC & risk-coverage curves, Dual-Gate abstention in calibration_v2.py & selective_prediction.py.",
+      "gaps_and_blockers": "OOD ECE remains 0.1221-0.2435 on V2.1 C8 and 0.3940-0.5745 on V2 A1-A7; risk-coverage monotonicity still fails under extreme biome shift without OOD spectral density rejection."
+    },
+    {
+      "id": 18,
+      "module": "Spark integration",
+      "primary_status": "IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "13 modules under src/geoshiftnet/bigdata/, PySpark 3.5.5 + PyArrow Parquet staging, Spark SQL drift/ledger analytics, MLlib RF baseline, leakage audit; /api/research/spark/health HTTP 200.",
+      "gaps_and_blockers": "Local single-node Spark execution (local[*]); not benchmarked on production multi-node cluster/cloud object store; hit Windows JVM paging commit limits under concurrent heavy processes."
+    },
+    {
+      "id": 19,
+      "module": "Evidence generation",
+      "primary_status": "PARTIALLY_IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "report_generator.py (6-page ReportLab PDF + SHA-256 digest), /api/research/evidence ledger, transition_matrix.py geodesic accounting.",
+      "gaps_and_blockers": "Dhubri 2026-12-05 PDF lacked automated differencing metrics, printed unverified ~99.59 km2 area vs [89.93,25.98,90.03,26.06] bbox, omitted full STAC item asset URLs/CRS/affine transform, and conflated Sentinel-1 GRD with Sentinel-2 L2A wording."
+    },
+    {
+      "id": 20,
+      "module": "Security",
+      "primary_status": "PARTIALLY_IMPLEMENTED",
+      "flags": {
+        "implemented": true,
+        "tested": true,
+        "scientifically_validated": false
+      },
+      "evidence": "security.ts SSRF URL allowlist, ssrf-guard.ts IP rate limiting, HMAC-SHA256 bearer/cookie verification in gee/auth.ts & research/route-utils.ts.",
+      "gaps_and_blockers": "Only 12/143 API routes check auth headers/tokens; /api/satellite/aoi, /api/satellite/report, /api/satellite/analyse, /api/research/multimodal lack auth & authorization; ORBINEX_AUTH_SECRET unset locally (dev open-circuit or fail-closed depending on route); no formal OWASP ASVS pentest."
+    },
+    {
+      "id": 21,
+      "module": "User management",
+      "primary_status": "NOT_IMPLEMENTED",
+      "flags": {
+        "implemented": false,
+        "tested": false,
+        "scientifically_validated": false
+      },
+      "evidence": "Role types (viewer/analyst/admin) and canAccessOwnedResource exist in gee/auth.ts & operations.ts, but GEE_AUTH_LIMITATION_NOTE confirms no interactive login/IdP ships.",
+      "gaps_and_blockers": "No user registration, login/logout UI, password hashing, email verification, DB user accounts, or end-to-end tenant isolation."
+    },
+    {
+      "id": 22,
+      "module": "Deployment readiness",
+      "primary_status": "BLOCKED",
+      "flags": {
+        "implemented": true,
+        "tested": false,
+        "scientifically_validated": false
+      },
+      "evidence": "Dockerfile, docker-compose.yml, render.yaml, deploy.sh, next.config.ts present; dev server runs locally.",
+      "gaps_and_blockers": "Render 'free' plan in render.yaml is insufficient for PyTorch + Spark JVM memory footprint; no CUDA GPU, GEE creds, managed DB/backups, monitoring/alerting, or production staging smoke verification."
+    }
+  ]
+}

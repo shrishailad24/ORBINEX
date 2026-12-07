@@ -1,0 +1,924 @@
+{
+  "multiseed_summary": [
+    {
+      "model": "random_forest",
+      "family": "classical",
+      "in_domain_macro_f1_mean": 0.1667,
+      "in_domain_macro_f1_std": 0.2887,
+      "out_domain_macro_f1_mean": 0.4018,
+      "out_domain_macro_f1_std": 0.1045,
+      "out_domain_ece_mean": 0.3454,
+      "out_domain_ece_std": 0.0847,
+      "train_seconds_mean": 0.4189,
+      "train_seconds_std": 0.0573
+    },
+    {
+      "model": "xgboost",
+      "family": "classical",
+      "in_domain_macro_f1_mean": 0.1667,
+      "in_domain_macro_f1_std": 0.2887,
+      "out_domain_macro_f1_mean": 0.3494,
+      "out_domain_macro_f1_std": 0.1056,
+      "out_domain_ece_mean": 0.4576,
+      "out_domain_ece_std": 0.0469,
+      "train_seconds_mean": 0.5775,
+      "train_seconds_std": 0.7086
+    },
+    {
+      "model": "lightgbm",
+      "family": "classical",
+      "in_domain_macro_f1_mean": 0.1667,
+      "in_domain_macro_f1_std": 0.2887,
+      "out_domain_macro_f1_mean": 0.413,
+      "out_domain_macro_f1_std": 0.1067,
+      "out_domain_ece_mean": 0.4222,
+      "out_domain_ece_std": 0.1488,
+      "train_seconds_mean": 0.2473,
+      "train_seconds_std": 0.1113
+    },
+    {
+      "model": "unet",
+      "family": "deep_learning",
+      "in_domain_macro_f1_mean": 0.1214,
+      "in_domain_macro_f1_std": 0.2103,
+      "out_domain_macro_f1_mean": 0.1483,
+      "out_domain_macro_f1_std": 0.1533,
+      "out_domain_ece_mean": 0.1537,
+      "out_domain_ece_std": 0.1101,
+      "train_seconds_mean": 0.5926,
+      "train_seconds_std": 0.2339
+    },
+    {
+      "model": "temporal_transformer",
+      "family": "deep_learning",
+      "in_domain_macro_f1_mean": 0.0,
+      "in_domain_macro_f1_std": 0.0,
+      "out_domain_macro_f1_mean": 0.2575,
+      "out_domain_macro_f1_std": 0.0931,
+      "out_domain_ece_mean": 0.352,
+      "out_domain_ece_std": 0.0998,
+      "train_seconds_mean": 0.3299,
+      "train_seconds_std": 0.02
+    },
+    {
+      "model": "geoshiftnet_no_da",
+      "family": "geoshiftnet",
+      "in_domain_macro_f1_mean": 0.1111,
+      "in_domain_macro_f1_std": 0.1924,
+      "out_domain_macro_f1_mean": 0.2538,
+      "out_domain_macro_f1_std": 0.1662,
+      "out_domain_selective_macro_f1_mean": 0.0,
+      "out_domain_selective_macro_f1_std": 0.0,
+      "out_domain_coverage_rate_mean": 0.0,
+      "out_domain_coverage_rate_std": 0.0,
+      "out_domain_ece_mean": 0.1785,
+      "out_domain_ece_std": 0.142,
+      "train_seconds_mean": 0.7287,
+      "train_seconds_std": 0.0258
+    },
+    {
+      "model": "geoshiftnet_full_coral",
+      "family": "geoshiftnet",
+      "in_domain_macro_f1_mean": 0.1667,
+      "in_domain_macro_f1_std": 0.2887,
+      "out_domain_macro_f1_mean": 0.2238,
+      "out_domain_macro_f1_std": 0.1113,
+      "out_domain_selective_macro_f1_mean": 0.0,
+      "out_domain_selective_macro_f1_std": 0.0,
+      "out_domain_coverage_rate_mean": 0.0,
+      "out_domain_coverage_rate_std": 0.0,
+      "out_domain_ece_mean": 0.1423,
+      "out_domain_ece_std": 0.1093,
+      "train_seconds_mean": 1.1696,
+      "train_seconds_std": 0.1532
+    },
+    {
+      "model": "geoshiftnet_no_temporal",
+      "family": "geoshiftnet",
+      "in_domain_macro_f1_mean": 0.1811,
+      "in_domain_macro_f1_std": 0.2646,
+      "out_domain_macro_f1_mean": 0.2873,
+      "out_domain_macro_f1_std": 0.0811,
+      "out_domain_selective_macro_f1_mean": 0.0,
+      "out_domain_selective_macro_f1_std": 0.0,
+      "out_domain_coverage_rate_mean": 0.0,
+      "out_domain_coverage_rate_std": 0.0,
+      "out_domain_ece_mean": 0.2242,
+      "out_domain_ece_std": 0.0943,
+      "train_seconds_mean": 0.9625,
+      "train_seconds_std": 0.5264
+    }
+  ],
+  "seed42_run": {
+    "source_type": "synthetic_test_fixture",
+    "disclaimer": "Controlled synthetic multi-region benchmark for architectural verification only; not real Earth Observation ground-truth performance.",
+    "seed": 42,
+    "hardware": {
+      "cpu_count": 12,
+      "cuda_available": false,
+      "device": "cpu",
+      "torch_version": "2.10.0+cpu"
+    },
+    "models": [
+      {
+        "model": "random_forest",
+        "family": "classical",
+        "in_domain_oa": 0.0,
+        "in_domain_macro_f1": 0.0,
+        "out_domain_oa": 0.458,
+        "out_domain_macro_f1": 0.3282,
+        "out_domain_ece": 0.335132,
+        "train_seconds": 0.3741,
+        "infer_seconds": 0.0231
+      },
+      {
+        "model": "xgboost",
+        "family": "classical",
+        "in_domain_oa": 0.0,
+        "in_domain_macro_f1": 0.0,
+        "out_domain_oa": 0.3916,
+        "out_domain_macro_f1": 0.25,
+        "out_domain_ece": 0.485947,
+        "train_seconds": 1.3953,
+        "infer_seconds": 0.0135
+      },
+      {
+        "model": "lightgbm",
+        "family": "classical",
+        "in_domain_oa": 0.0,
+        "in_domain_macro_f1": 0.0,
+        "out_domain_oa": 0.4902,
+        "out_domain_macro_f1": 0.3532,
+        "out_domain_ece": 0.509607,
+        "train_seconds": 0.1726,
+        "infer_seconds": 0.026
+      },
+      {
+        "model": "unet",
+        "family": "deep_learning",
+        "in_domain_oa": 0.0,
+        "in_domain_macro_f1": 0.0,
+        "out_domain_oa": 0.1875,
+        "out_domain_macro_f1": 0.0526,
+        "out_domain_ece": 0.17619,
+        "train_seconds": 0.4772,
+        "infer_seconds": 0.0089
+      },
+      {
+        "model": "temporal_transformer",
+        "family": "deep_learning",
+        "in_domain_oa": 0.0,
+        "in_domain_macro_f1": 0.0,
+        "out_domain_oa": 0.3369,
+        "out_domain_macro_f1": 0.1687,
+        "out_domain_ece": 0.393364,
+        "train_seconds": 0.3179,
+        "infer_seconds": 0.0461
+      },
+      {
+        "model": "geoshiftnet_no_da",
+        "family": "geoshiftnet",
+        "in_domain_oa": 0.0,
+        "in_domain_macro_f1": 0.0,
+        "out_domain_oa": 0.2627,
+        "out_domain_macro_f1": 0.1295,
+        "out_domain_selective_oa": 0.0,
+        "out_domain_selective_macro_f1": 0.0,
+        "out_domain_coverage_rate": 0.0,
+        "out_domain_ece": 0.076281,
+        "train_seconds": 0.703,
+        "best_val_macro_f1": 0.0
+      },
+      {
+        "model": "geoshiftnet_full_coral",
+        "family": "geoshiftnet",
+        "in_domain_oa": 0.0,
+        "in_domain_macro_f1": 0.0,
+        "out_domain_oa": 0.2217,
+        "out_domain_macro_f1": 0.0956,
+        "out_domain_selective_oa": 0.0,
+        "out_domain_selective_macro_f1": 0.0,
+        "out_domain_coverage_rate": 0.0,
+        "out_domain_ece": 0.016147,
+        "train_seconds": 1.012,
+        "best_val_macro_f1": 0.0
+      },
+      {
+        "model": "geoshiftnet_no_temporal",
+        "family": "geoshiftnet",
+        "in_domain_oa": 0.0391,
+        "in_domain_macro_f1": 0.0585,
+        "out_domain_oa": 0.3135,
+        "out_domain_macro_f1": 0.1941,
+        "out_domain_selective_oa": 0.0,
+        "out_domain_selective_macro_f1": 0.0,
+        "out_domain_coverage_rate": 0.0,
+        "out_domain_ece": 0.116129,
+        "train_seconds": 0.6099,
+        "best_val_macro_f1": 0.105
+      }
+    ],
+    "validation_gate": {
+      "status": "LIVE_DATA_NOT_VERIFIED",
+      "passed": false,
+      "reasons": [
+        "Evaluation ran on clearly labelled synthetic test fixtures; real GEE/STAC reference validation required."
+      ],
+      "metrics_all": {
+        "overall_accuracy": 0.2217,
+        "balanced_accuracy": 0.2031,
+        "macro_f1": 0.0956,
+        "weighted_f1": 0.1014,
+        "mean_iou": 0.0569,
+        "ece": 0.016147,
+        "brier_score": 0.823162,
+        "nll": 1.765117,
+        "support": {
+          "Vegetation": 160,
+          "Water": 160,
+          "Built-up": 160,
+          "Bare soil / sediment": 160,
+          "Cropland": 192,
+          "Wetland": 192
+        },
+        "per_class": {
+          "Vegetation": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 160
+          },
+          "Water": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 160
+          },
+          "Built-up": {
+            "precision": 0.1777,
+            "recall": 0.2188,
+            "f1": 0.1961,
+            "iou": 0.1087,
+            "support": 160
+          },
+          "Bare soil / sediment": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 160
+          },
+          "Cropland": {
+            "precision": 0.2327,
+            "recall": 1.0,
+            "f1": 0.3776,
+            "iou": 0.2327,
+            "support": 192
+          },
+          "Wetland": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 192
+          }
+        },
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0,
+            160,
+            0
+          ],
+          [
+            0,
+            0,
+            13,
+            0,
+            147,
+            0
+          ],
+          [
+            0,
+            0,
+            35,
+            0,
+            125,
+            0
+          ],
+          [
+            0,
+            0,
+            122,
+            0,
+            38,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            192,
+            0
+          ],
+          [
+            2,
+            0,
+            27,
+            0,
+            163,
+            0
+          ]
+        ],
+        "num_valid_pixels": 1024
+      },
+      "metrics_selective": {
+        "overall_accuracy": 0.0,
+        "balanced_accuracy": 0.0,
+        "macro_f1": 0.0,
+        "weighted_f1": 0.0,
+        "mean_iou": 0.0,
+        "ece": 0.0,
+        "brier_score": 0.0,
+        "nll": 0.0,
+        "support": {
+          "Vegetation": 0,
+          "Water": 0,
+          "Built-up": 0,
+          "Bare soil / sediment": 0,
+          "Cropland": 0,
+          "Wetland": 0
+        },
+        "per_class": {
+          "Vegetation": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 0
+          },
+          "Water": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 0
+          },
+          "Built-up": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 0
+          },
+          "Bare soil / sediment": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 0
+          },
+          "Cropland": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 0
+          },
+          "Wetland": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "iou": 0.0,
+            "support": 0
+          }
+        },
+        "confusion_matrix": [
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "num_valid_pixels": 0
+      },
+      "bootstrap_ci": {
+        "bootstrap_units": 4,
+        "note": "No valid pixels found in bootstrap blocks."
+      },
+      "gate_criteria": {
+        "target_overall_accuracy": 0.95,
+        "target_macro_f1": 0.95,
+        "min_class_f1": 0.7,
+        "max_ece": 0.12,
+        "min_total_valid_pixels": 100,
+        "min_samples_per_present_class": 5,
+        "min_valid_overlap_pct": 50.0,
+        "max_shift_abstention_pct": 25.0,
+        "require_real_satellite_data": true,
+        "require_independent_split": true
+      },
+      "degradation_summary": {
+        "in_domain_macro_f1": 0.0,
+        "out_of_domain_macro_f1": 0.0956,
+        "macro_f1_drop": -0.0956
+      }
+    },
+    "risk_coverage_uncertainty_only": [
+      {
+        "coverage": 0.2002,
+        "selective_accuracy": 0.0683,
+        "risk": 0.9317
+      },
+      {
+        "coverage": 0.4004,
+        "selective_accuracy": 0.2854,
+        "risk": 0.7146
+      },
+      {
+        "coverage": 0.5996,
+        "selective_accuracy": 0.3322,
+        "risk": 0.6678
+      },
+      {
+        "coverage": 0.7998,
+        "selective_accuracy": 0.2772,
+        "risk": 0.7228
+      },
+      {
+        "coverage": 1.0,
+        "selective_accuracy": 0.2217,
+        "risk": 0.7783
+      }
+    ],
+    "risk_coverage_dual_gate": [
+      {
+        "coverage": 0.2012,
+        "selective_accuracy": 0.5728,
+        "risk": 0.4272
+      },
+      {
+        "coverage": 0.4014,
+        "selective_accuracy": 0.4112,
+        "risk": 0.5888
+      },
+      {
+        "coverage": 0.5996,
+        "selective_accuracy": 0.3518,
+        "risk": 0.6482
+      },
+      {
+        "coverage": 0.8008,
+        "selective_accuracy": 0.2768,
+        "risk": 0.7232
+      },
+      {
+        "coverage": 1.0,
+        "selective_accuracy": 0.2217,
+        "risk": 0.7783
+      }
+    ],
+    "drift_analysis": {
+      "shift_detected": true,
+      "severity": "SEVERE",
+      "psi_max": 4.682338,
+      "psi_mean": 1.384956,
+      "mmd_score": 0.110423,
+      "aoa_out_of_domain_pct": 100.0,
+      "affected_features": [
+        "feature_0",
+        "feature_1",
+        "feature_2",
+        "feature_3",
+        "feature_4",
+        "feature_5",
+        "feature_6",
+        "feature_7",
+        "feature_8",
+        "feature_9",
+        "feature_10",
+        "feature_11",
+        "feature_12",
+        "feature_13",
+        "feature_14",
+        "feature_15",
+        "feature_16",
+        "feature_17",
+        "feature_18",
+        "feature_19",
+        "feature_20",
+        "feature_21",
+        "feature_22",
+        "feature_24",
+        "feature_25",
+        "feature_26",
+        "feature_27",
+        "feature_28",
+        "feature_29",
+        "feature_30",
+        "feature_31"
+      ],
+      "suggested_action": "Geographic or temporal covariate shift detected; abstain on out-of-AOA pixels and collect local reference samples.",
+      "calibrated_thresholds": {
+        "psi_threshold": 0.25,
+        "mmd_threshold": 0.15,
+        "aoa_ood_threshold_pct": 20.0
+      }
+    },
+    "generated_at": "2026-12-03T20:35:45.753545+00:00"
+  },
+  "limited_labels": {
+    "source_type": "synthetic_test_fixture",
+    "seed": 42,
+    "limited_label_curve": [
+      {
+        "label_fraction": 0.05,
+        "labelled_pixels": 26,
+        "available_pixels": 512,
+        "random_forest_out_macro_f1": 0.3498,
+        "geoshiftnet_out_macro_f1": 0.1758,
+        "geoshiftnet_selective_coverage": 0.0
+      },
+      {
+        "label_fraction": 0.1,
+        "labelled_pixels": 52,
+        "available_pixels": 512,
+        "random_forest_out_macro_f1": 0.3503,
+        "geoshiftnet_out_macro_f1": 0.0473,
+        "geoshiftnet_selective_coverage": 0.0
+      },
+      {
+        "label_fraction": 0.25,
+        "labelled_pixels": 128,
+        "available_pixels": 512,
+        "random_forest_out_macro_f1": 0.3424,
+        "geoshiftnet_out_macro_f1": 0.1266,
+        "geoshiftnet_selective_coverage": 0.0
+      },
+      {
+        "label_fraction": 0.5,
+        "labelled_pixels": 256,
+        "available_pixels": 512,
+        "random_forest_out_macro_f1": 0.348,
+        "geoshiftnet_out_macro_f1": 0.0474,
+        "geoshiftnet_selective_coverage": 0.0
+      },
+      {
+        "label_fraction": 1.0,
+        "labelled_pixels": 512,
+        "available_pixels": 512,
+        "random_forest_out_macro_f1": 0.3282,
+        "geoshiftnet_out_macro_f1": 0.1222,
+        "geoshiftnet_selective_coverage": 0.0
+      }
+    ]
+  },
+  "sensitivity": {
+    "source_type": "synthetic_test_fixture",
+    "seed": 42,
+    "sensitivity_sweep": [
+      {
+        "uncertainty_threshold": 0.45,
+        "aoa_quantile": 0.85,
+        "aoa_di_threshold": 0.8292,
+        "coverage_rate": 0.0,
+        "abstention_rate": 1.0,
+        "selective_oa": 0.0,
+        "selective_macro_f1": 0.0
+      },
+      {
+        "uncertainty_threshold": 0.45,
+        "aoa_quantile": 0.95,
+        "aoa_di_threshold": 0.9092,
+        "coverage_rate": 0.0,
+        "abstention_rate": 1.0,
+        "selective_oa": 0.0,
+        "selective_macro_f1": 0.0
+      },
+      {
+        "uncertainty_threshold": 0.65,
+        "aoa_quantile": 0.85,
+        "aoa_di_threshold": 0.8292,
+        "coverage_rate": 0.0,
+        "abstention_rate": 1.0,
+        "selective_oa": 0.0,
+        "selective_macro_f1": 0.0
+      },
+      {
+        "uncertainty_threshold": 0.65,
+        "aoa_quantile": 0.95,
+        "aoa_di_threshold": 0.9092,
+        "coverage_rate": 0.0,
+        "abstention_rate": 1.0,
+        "selective_oa": 0.0,
+        "selective_macro_f1": 0.0
+      }
+    ]
+  },
+  "change_sample": {
+    "ok": true,
+    "source_type": "synthetic_test_fixture",
+    "disclaimer": "Synthetic transition demonstration with explicit cloud & AOA shift abstention.",
+    "change": {
+      "valid_overlap_pct": 95.31,
+      "accepted_overlap_pct": 89.06,
+      "pixel_area_km2": 0.389004,
+      "transition_matrix_pixels": [
+        [
+          112,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          144,
+          16,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          144,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          16,
+          128,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          176,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          176
+        ]
+      ],
+      "transition_matrix_km2": [
+        [
+          43.5684,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          56.0166,
+          6.2241,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          56.0166,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          6.2241,
+          49.7925,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          68.4647,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          68.4647
+        ]
+      ],
+      "notable_transitions": [
+        {
+          "from": "Water",
+          "to": "Built-up",
+          "pixels": 16,
+          "area_km2": 6.2241,
+          "pct_of_accepted_overlap": 1.75
+        },
+        {
+          "from": "Bare soil / sediment",
+          "to": "Built-up",
+          "pixels": 16,
+          "area_km2": 6.2241,
+          "pct_of_accepted_overlap": 1.75
+        }
+      ],
+      "reliability_breakdown_pct": {
+        "accepted_transition_or_stable_pct": 89.06,
+        "low_confidence_abstained_pct": 0.0,
+        "geographic_shifted_abstained_pct": 6.25,
+        "invalid_or_cloud_masked_pct": 4.69
+      },
+      "changed_accepted_pct": 3.51,
+      "changed_accepted_km2": 12.4481,
+      "limitations": "Transitions are computed strictly across valid, unmasked pixels that passed BOTH Gate 1 (Uncertainty) and Gate 2 (AOA Applicability). Seasonal hydrology or sediment exposure can induce valid spectral class transitions without confirmed anthropogenic construction."
+    }
+  },
+  "real_stac_dhubri_probe": {
+    "ok": true,
+    "count": 3,
+    "items": [
+      {
+        "stac_collection": "sentinel-2-l2a",
+        "item_id": "S2A_46RBQ_20240329_0_L2A",
+        "item_url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_46RBQ_20240329_0_L2A",
+        "asset_urls": {
+          "blue": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/46/R/BQ/2024/3/S2A_46RBQ_20240329_0_L2A/B02.tif",
+          "green": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/46/R/BQ/2024/3/S2A_46RBQ_20240329_0_L2A/B03.tif",
+          "red": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/46/R/BQ/2024/3/S2A_46RBQ_20240329_0_L2A/B04.tif",
+          "nir": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/46/R/BQ/2024/3/S2A_46RBQ_20240329_0_L2A/B08.tif",
+          "swir16": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/46/R/BQ/2024/3/S2A_46RBQ_20240329_0_L2A/B11.tif",
+          "swir22": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/46/R/BQ/2024/3/S2A_46RBQ_20240329_0_L2A/B12.tif",
+          "scl": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/46/R/BQ/2024/3/S2A_46RBQ_20240329_0_L2A/SCL.tif"
+        },
+        "platform": "sentinel-2a",
+        "sensor": "msi",
+        "acquisition_date": "2024-03-29T04:51:09.969000Z",
+        "processing_baseline": "05.10",
+        "band_names": [
+          "blue",
+          "green",
+          "red",
+          "nir",
+          "swir16",
+          "swir22",
+          "scl"
+        ],
+        "native_resolution_m": 10.0,
+        "crs": "EPSG:4326",
+        "nodata_value": 0.0,
+        "cloud_cover_pct": 16.370961,
+        "resampling_method": "native_cog",
+        "license": "Copernicus Open Access",
+        "sha256_checksum": "e9678c8d5255a1c303de98fcba3b88201c225ffc9c27369260e8392d391236a0",
+        "is_calibrated_multispectral": true,
+        "source_type": "real_stac",
+        "processing_history": [
+          "stac_discovered:sentinel-2-l2a"
+        ]
+      },
+      {
+        "stac_collection": "sentinel-2-l2a",
+        "item_id": "S2A_45RYK_20240319_0_L2A",
+        "item_url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_45RYK_20240319_0_L2A",
+        "asset_urls": {
+          "blue": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YK/2024/3/S2A_45RYK_20240319_0_L2A/B02.tif",
+          "green": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YK/2024/3/S2A_45RYK_20240319_0_L2A/B03.tif",
+          "red": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YK/2024/3/S2A_45RYK_20240319_0_L2A/B04.tif",
+          "nir": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YK/2024/3/S2A_45RYK_20240319_0_L2A/B08.tif",
+          "swir16": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YK/2024/3/S2A_45RYK_20240319_0_L2A/B11.tif",
+          "swir22": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YK/2024/3/S2A_45RYK_20240319_0_L2A/B12.tif",
+          "scl": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YK/2024/3/S2A_45RYK_20240319_0_L2A/SCL.tif"
+        },
+        "platform": "sentinel-2a",
+        "sensor": "msi",
+        "acquisition_date": "2024-03-19T04:51:14.373000Z",
+        "processing_baseline": "05.10",
+        "band_names": [
+          "blue",
+          "green",
+          "red",
+          "nir",
+          "swir16",
+          "swir22",
+          "scl"
+        ],
+        "native_resolution_m": 10.0,
+        "crs": "EPSG:4326",
+        "nodata_value": 0.0,
+        "cloud_cover_pct": 19.829974,
+        "resampling_method": "native_cog",
+        "license": "Copernicus Open Access",
+        "sha256_checksum": "b3ea265508e46e3c94256f35aa828f8b055452f39d69a62cdb93288b48dd8bb2",
+        "is_calibrated_multispectral": true,
+        "source_type": "real_stac",
+        "processing_history": [
+          "stac_discovered:sentinel-2-l2a"
+        ]
+      },
+      {
+        "stac_collection": "sentinel-2-l2a",
+        "item_id": "S2A_45RYJ_20240316_0_L2A",
+        "item_url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_45RYJ_20240316_0_L2A",
+        "asset_urls": {
+          "blue": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YJ/2024/3/S2A_45RYJ_20240316_0_L2A/B02.tif",
+          "green": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YJ/2024/3/S2A_45RYJ_20240316_0_L2A/B03.tif",
+          "red": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YJ/2024/3/S2A_45RYJ_20240316_0_L2A/B04.tif",
+          "nir": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YJ/2024/3/S2A_45RYJ_20240316_0_L2A/B08.tif",
+          "swir16": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YJ/2024/3/S2A_45RYJ_20240316_0_L2A/B11.tif",
+          "swir22": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YJ/2024/3/S2A_45RYJ_20240316_0_L2A/B12.tif",
+          "scl": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/45/R/YJ/2024/3/S2A_45RYJ_20240316_0_L2A/SCL.tif"
+        },
+        "platform": "sentinel-2a",
+        "sensor": "msi",
+        "acquisition_date": "2024-03-16T04:41:32.518000Z",
+        "processing_baseline": "05.10",
+        "band_names": [
+          "blue",
+          "green",
+          "red",
+          "nir",
+          "swir16",
+          "swir22",
+          "scl"
+        ],
+        "native_resolution_m": 10.0,
+        "crs": "EPSG:4326",
+        "nodata_value": 0.0,
+        "cloud_cover_pct": 4.952688,
+        "resampling_method": "native_cog",
+        "license": "Copernicus Open Access",
+        "sha256_checksum": "fff1ef273d785a6247e59ab494662d0cd292f38c488bfd92f8287c55e57d876f",
+        "is_calibrated_multispectral": true,
+        "source_type": "real_stac",
+        "processing_history": [
+          "stac_discovered:sentinel-2-l2a"
+        ]
+      }
+    ]
+  }
+}

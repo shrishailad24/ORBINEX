@@ -30,6 +30,78 @@ export interface SatelliteSceneAsset {
   role: 'visual' | 'thumbnail' | 'data' | 'metadata';
 }
 
+export type SatelliteLifecycleState =
+  | 'DISCOVERED'
+  | 'ASSET_ACCESSIBLE'
+  | 'DOWNLOADED'
+  | 'PREPROCESSED'
+  | 'VALIDATED'
+  | 'READY_FOR_ANALYSIS';
+
+export type SatelliteErrorCode =
+  | 'NO_OBSERVATION_FOUND'
+  | 'INVALID_AOI'
+  | 'INVALID_DATE_RANGE'
+  | 'NO_SCENES_IN_TEMPORAL_WINDOW'
+  | 'AOI_NOT_COVERED'
+  | 'CLOUD_THRESHOLD_EXCEEDED'
+  | 'MISSING_REQUIRED_BANDS'
+  | 'ASSET_NOT_ACCESSIBLE'
+  | 'PROVIDER_TIMEOUT'
+  | 'PROVIDER_AUTHENTICATION_FAILED'
+  | 'PROVIDER_UNREACHABLE'
+  | 'DOWNLOAD_FAILED'
+  | 'RASTER_VALIDATION_FAILED'
+  | 'CRS_MISMATCH'
+  | 'TEMPORAL_ALIGNMENT_FAILED'
+  | 'INSUFFICIENT_VALID_OVERLAP'
+  | 'CHANGE_DETECTION_NOT_READY'
+  | 'COMMERCIAL_CREDENTIALS_MISSING'
+  | 'COMMERCIAL_QUOTE_UNAVAILABLE'
+  | 'PURCHASE_NOT_AUTHORIZED'
+  | 'REPORT_EVIDENCE_INCOMPLETE'
+  | 'IDENTICAL_OBSERVATIONS';
+
+export interface ProviderQueryDiagnostic {
+  providerId: string;
+  providerName: string;
+  endpoint: string;
+  collections: string[];
+  status: 'ok' | 'timeout' | 'auth_failed' | 'error';
+  httpStatus?: number;
+  latencyMs: number;
+  rawFeatureCount: number;
+  usableSceneCount: number;
+  errorMessage?: string;
+}
+
+export interface AoiTileCell {
+  tileId: string;
+  row: number;
+  col: number;
+  bbox: [number, number, number, number];
+  center: [number, number];
+  areaKm2: number;
+  beforeCovered?: boolean;
+  afterCovered?: boolean;
+  beforeSceneId?: string;
+  afterSceneId?: string;
+}
+
+export interface AoiSubdivisionSummary {
+  isSubdivided: boolean;
+  thresholdKm2: number;
+  totalTiles: number;
+  beforeCoveredTiles: number;
+  afterCoveredTiles: number;
+  jointCoveredTiles: number;
+  beforeCoveragePct: number;
+  afterCoveragePct: number;
+  jointCoveragePct: number;
+  incompleteCoverageNotice?: string;
+  tiles: AoiTileCell[];
+}
+
 export interface SatelliteScene {
   id: string;
   platform: SatellitePlatform;
@@ -42,12 +114,24 @@ export interface SatelliteScene {
   thumbnailUrl: string;
   visualUrl: string;
   tileUrlTemplate?: string;
+  providerId?: string;
+  providerName?: string;
+  aoiCoveragePct?: number;
+  availableBands?: string[];
+  lifecycleState?: SatelliteLifecycleState;
+  assetUrls?: Record<string, string>;
+  processingBaseline?: string;
+  processingLevel?: string;
+  selectionReason?: string;
   metadata: {
     resolutionMeters: number;
     orbitDirection?: 'ascending' | 'descending';
     polarization?: string[];
     instrument?: string;
     sunElevation?: number;
+    processingBaseline?: string;
+    pb05OffsetApplied?: boolean;
+    crs?: string;
   };
 }
 
@@ -58,9 +142,15 @@ export interface HistoricalObservationSlot {
   hasValidObservation?: boolean;
   deltaDays?: number;
   isOutOfTolerance?: boolean;
+  unavailabilityCode?: SatelliteErrorCode;
   unavailabilityReason?: string;
+  recoveryAction?: string;
+  retryable?: boolean;
   temporalWarning?: string;
   actualAcquisitionDate?: string;
+  lifecycleState?: SatelliteLifecycleState;
+  providerDiagnostics?: ProviderQueryDiagnostic[];
+  searchWindowDays?: number;
 }
 
 export interface HistoricalComparisonPair {
@@ -72,6 +162,20 @@ export interface HistoricalComparisonPair {
   temporalGapDays?: number;
   temporalAnomalyWarning?: string;
   spatialAlignmentStatus?: 'ALIGNED' | 'PARTIAL' | 'MISALIGNED' | 'UNAVAILABLE';
+  aoiAreaKm2?: number;
+  aoiSubdivision?: AoiSubdivisionSummary;
+  searchConfig?: {
+    windowDays: number;
+    maxCloudCover: number;
+    minCoveragePct: number;
+    platform: string;
+  };
+  error?: {
+    code: SatelliteErrorCode;
+    message: string;
+    recoveryAction: string;
+    retryable: boolean;
+  };
 }
 
 export interface STACSearchQuery {
@@ -82,7 +186,11 @@ export interface STACSearchQuery {
   startDate?: string;
   endDate?: string;
   targetDate?: string;
+  windowDays?: number;
   platform?: SatellitePlatform | 'all';
   maxCloudCover?: number; // 0 - 100
+  minCoveragePct?: number; // 0 - 100
+  requiredBands?: string[];
+  providerId?: string;
   limit?: number;
 }
